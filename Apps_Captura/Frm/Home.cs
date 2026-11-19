@@ -243,12 +243,21 @@ namespace Apps_Captura.Frm {
 
             _barraLateral.MostrarVista("Registro", "Registro", () => {
                 var auth = new ucAuth(
-                    _sql,
-                    _capturaRegistroWindows.dvar17,
-                    _capturaRegistroWindows.dvar16.ToString().ToUpper(),
-                    _capturaRegistroWindows.dvar8,
-                    _capturaRegistroWindows.dvar15,
-                    _capturaRegistroWindows.dvar12
+                    sql:_sql,
+                    roll:_capturaRegistroWindows.dvar17,
+                    passRoll:_capturaRegistroWindows.dvar16.ToString().ToUpper(),
+                    opcionMenu:_capturaRegistroWindows.dvar8,
+                    estacionId:_capturaRegistroWindows.dvar15,
+                    centro:_capturaRegistroWindows.dvar12,
+
+                    dvar16:_capturaRegistroWindows.dvar16,
+
+                    dvar1:_capturaRegistroWindows.dvar1,
+                    dvar2:_capturaRegistroWindows.dvar2,
+                    dvar3:_capturaRegistroWindows.dvar3,
+                    dvar4:_capturaRegistroWindows.dvar4,
+                    dvar5:_capturaRegistroWindows.dvar5,
+                    dvar17:_capturaRegistroWindows.dvar17
                 );
 
                 auth.CredencialChanged += credencial => {
@@ -309,6 +318,14 @@ namespace Apps_Captura.Frm {
             msCaptura.Enabled = true;
         }
 
+
+
+
+
+
+        /*
+         QUITAR PARA PRODUCCIÓN  
+         */
         private string ObtenerRutaBaseEscaneo() {
             const string rutaLocal = @"C:\SIVEV\ESCANER";
 

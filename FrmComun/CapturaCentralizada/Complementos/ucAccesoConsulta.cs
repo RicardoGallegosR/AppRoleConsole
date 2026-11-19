@@ -129,21 +129,26 @@ namespace FrmComun.CapturaCentralizada.Complementos {
             }
 
             try {
-
                 Cursor.Current = Cursors.WaitCursor;
                 cbPET.Enabled = false;
                 cbMotivoAcceso.Enabled = false;
+
                 var respuestaCitas = await _verificentroApiService.ConsultarCitaAsync(Placa, _centro);
-                var datosCitas = JsonSerializer.Deserialize<CitasDto>(respuestaCitas, new JsonSerializerOptions {
-                    PropertyNameCaseInsensitive = true
-                });
+
+                var datosCitas = JsonSerializer.Deserialize<CitasDto>(
+                    respuestaCitas, new JsonSerializerOptions {
+                        PropertyNameCaseInsensitive = true
+                    }
+                );
 
                 if (datosCitas == null) {
                     Mostrar.Mensaje("Error", "No fue posible interpretar la respuesta del servicio de citas.");
                     return;
                 }
+
                 CitasConsultada?.Invoke(datosCitas);
-                lblStatusCitas.Text = datosCitas?.existeCita switch {
+
+                lblStatusCitas.Text = datosCitas.existeCita switch {
                     true => $"Cita: {datosCitas.fechaCita} {datosCitas.horaCita}",
 
                     false => $"Sin cita para el centro: {datosCitas.centro}\n" +
@@ -151,55 +156,80 @@ namespace FrmComun.CapturaCentralizada.Complementos {
 
                     null => "No fue posible obtener información del servicio web de citas."
                 };
+
                 ConsultaFotocivicasDto datosFotocivicas;
-                string? respuestaFotocivicas = "";
+                string? respuestaFotocivicas = null;
 
                 try {
-                    Cursor.Current = Cursors.WaitCursor;
                     respuestaFotocivicas = await _verificentroApiService.ConsultarFotocivicasAsync(Placa);
 
+                    if (string.IsNullOrWhiteSpace(respuestaFotocivicas))
+                        throw new JsonException("La respuesta del servicio de Finanzas está vacía.");
+
                     datosFotocivicas = JsonSerializer.Deserialize<ConsultaFotocivicasDto>(
-                            respuestaFotocivicas, new JsonSerializerOptions {
-                                PropertyNameCaseInsensitive = true,
-                                NumberHandling = JsonNumberHandling.AllowReadingFromString
-                            }
-                        ) ?? throw new JsonException("Respuesta vacía.");
+                        respuestaFotocivicas,
+                        new JsonSerializerOptions {
+                            PropertyNameCaseInsensitive = true,
+                            NumberHandling = JsonNumberHandling.AllowReadingFromString
+                        }
+                    ) ?? throw new JsonException("La respuesta del servicio de Finanzas es null.");
 
                     datosFotocivicas.ConexionWebSrv = 1;
+                } catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.ServiceUnavailable || ex.StatusCode == HttpStatusCode.InternalServerError) {
+                    SivevLogger.Error(
+                        $"Error HTTP {(int)ex.StatusCode.Value} al consultar SEDEMA: {ex.Message}",
+                        SivevOrigen.WebServicesCaptura
+                    );
 
-                }
-                // Clasificación acordada para el HTTP 503
-                catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.ServiceUnavailable) {
                     datosFotocivicas = new ConsultaFotocivicasDto {
                         Placa = Placa,
-                        ConexionWebSrv = 2,
-                        MensajeTenencia = "No fue posible establecer conexión con el servidor de SEDEMA."
-                    };
-                    SivevLogger.Error($"Error HTTP al consultar SEDEMA: {ex.Message}", SivevOrigen.WebServicesCaptura);
-                } catch (HttpRequestException ex) {
-                    SivevLogger.Error($"Error HTTP al consultar Finanzas: {ex.Message}", SivevOrigen.WebServicesCaptura);
-                    datosFotocivicas = new ConsultaFotocivicasDto {
-                        Placa = Placa, 
                         ConexionWebSrv = 3,
-                        MensajeTenencia = "No fue posible establecer conexión con el servidor de Finanzas."
+                        AdeudoTenencia = false,
+                        AdeudoInfraccion = false,
+                        AdeudoSancion = false,
+                        Verifica = null,
+                        // MensajeTenencia = "No fue posible establecer conexión con el servidor de SEDEMA.",
+                         MensajeTenencia = "No fue posible establecer conexión con el servidor de Finanzas.",
+                        Fotocivicas = new FotocivicasDto {
+                            TieneAdeudo = false,
+                            DebeAmonestaciones = false,
+                            DebePresencial = false,
+                            DebeEnLinea = false
+                        }
+                    };
+                } catch (Exception ex) when (ex is HttpRequestException ||  ex is TaskCanceledException || ex is TimeoutException || ex is JsonException) {
+                    SivevLogger.Error($"Error al consultar Finanzas: {ex.Message}", SivevOrigen.WebServicesCaptura);
+
+                    datosFotocivicas = new ConsultaFotocivicasDto {
+                        Placa = Placa,
+                        ConexionWebSrv = 2, //por diccionario debe de ser 2
+                        AdeudoTenencia = false,
+                        AdeudoInfraccion = false,
+                        AdeudoSancion = false,
+
+                        Verifica = null,
+                        // MensajeTenencia = "No fue posible establecer conexión con el servidor de Finanzas.",
+                        MensajeTenencia = "No fue posible establecer conexión con el servidor de SEDEMA.",
+                        Fotocivicas = new FotocivicasDto {
+                            TieneAdeudo = false,
+                            DebeAmonestaciones = false,
+                            DebePresencial = false,
+                            DebeEnLinea = false
+                        }
                     };
                 }
 
-                if (datosFotocivicas == null) {
-                    SivevLogger.Error($"No fue posible interpretar la respuesta del servicio de finanzas:\n{respuestaFotocivicas}", SivevOrigen.WebServicesCaptura);
-                    Mostrar.Mensaje("Error", "No fue posible interpretar la respuesta del servicio de finanzas.");
-                    return;
-                }
-
-                ConfigurarEstadoAdeudo(lblStatusAmbientales, datosFotocivicas?.AdeudoSancion);
-                ConfigurarEstadoAdeudo(lblStatusFotocivicas, datosFotocivicas?.Fotocivicas?.TieneAdeudo);
-                ConfigurarEstadoAdeudo(lblStatusTenencias,   datosFotocivicas?.AdeudoTenencia);
-                ConfigurarEstadoAdeudo(lblStatusMonetarias,  datosFotocivicas?.AdeudoInfraccion);
+                ConfigurarEstadoAdeudo(lblStatusAmbientales, datosFotocivicas.AdeudoSancion, datosFotocivicas.ConexionWebSrv);
+                ConfigurarEstadoAdeudo(lblStatusFotocivicas, datosFotocivicas.Fotocivicas?.TieneAdeudo, datosFotocivicas.ConexionWebSrv);
+                ConfigurarEstadoAdeudo(lblStatusTenencias, datosFotocivicas.AdeudoTenencia, datosFotocivicas.ConexionWebSrv);
+                ConfigurarEstadoAdeudo(lblStatusMonetarias, datosFotocivicas.AdeudoInfraccion, datosFotocivicas.ConexionWebSrv);
 
                 FotocivicasConsultadas?.Invoke(this, datosFotocivicas);
+
             } catch (Exception ex) {
-                SivevLogger.Error($"Ocurrió un error durante la consulta:\n\n{ex.Message}", SivevOrigen.WebServicesCaptura);
-                Mostrar.Mensaje("Error", $"Ocurrió un error durante la consulta:\n\n{ex.Message}");
+                SivevLogger.Error($"Ocurrió un error durante la consulta a citas:\n\n{ex.Message}", SivevOrigen.WebServicesCaptura);
+
+                Mostrar.Mensaje("Error", $"Ocurrió un error durante la consulta citas:\n\n{ex.Message}");
 
             } finally {
                 Cursor.Current = Cursors.Default;
@@ -207,18 +237,29 @@ namespace FrmComun.CapturaCentralizada.Complementos {
                 cbMotivoAcceso.Enabled = true;
             }
         }
-        private static void ConfigurarEstadoAdeudo(Label label, bool? tieneAdeudo) {
-            label.Text = tieneAdeudo switch {
-                true => "Con adeudo",
-                false => "Sin adeudo",
-                null => "Sin conexión"
-            };
+        private static void ConfigurarEstadoAdeudo(Label label, bool? tieneAdeudo, byte conexionWebSrv) {
 
-            label.ForeColor = tieneAdeudo switch {
-                true => Color.Crimson,
-                false => Color.SteelBlue,
-                null => Color.Black
-            };
+            // Si no hubo conexión, ignoramos el valor del adeudo
+            if (conexionWebSrv != 1) {
+                label.Text = conexionWebSrv switch {
+                    2 => "Sin conexión con SEDEMA",
+                    3 => "Sin conexión con Finanzas",
+                    _ => "Sin conexión"
+                };
+                label.ForeColor = Color.Black;
+            } else {
+                label.Text = tieneAdeudo switch {
+                    true => "Con adeudo",
+                    false => "Sin adeudo",
+                    null => "Sin información"
+                };
+
+                label.ForeColor = tieneAdeudo switch {
+                    true => Color.Crimson,
+                    false => Color.SteelBlue,
+                    null => Color.Black
+                };
+            }
 
             label.Font = new Font(label.Font, FontStyle.Bold);
         }

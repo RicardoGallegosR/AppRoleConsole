@@ -1,5 +1,8 @@
 ﻿using DocumentFormat.OpenXml.Bibliography;
 using DocumentFormat.OpenXml.InkML;
+using FontAwesome.Sharp;
+
+//using DPFP_SMA.Utils;
 using FrmComun.CapturaCentralizada.Complementos;
 using FrmComun.Utils;
 using SQLSIVEV.Comun.Configuracion;
@@ -160,9 +163,9 @@ namespace FrmComun.CapturaCentralizada {
 
             if (submarcaId is null)
                 return;
-
-            // continuar flujo...
         }
+
+
         #region INICIAR CAPTURA, REVISAMOS SI LA PLACA TIENE EL FORMATO Y ESTE EN PERIODO
         private void IniciarCaptura() {
             if (string.IsNullOrWhiteSpace(txtPlaca.Text)) {
@@ -224,7 +227,11 @@ namespace FrmComun.CapturaCentralizada {
             int modelo = ucTarjetaCirculacion1.Modelo;
 
             if (marcaId is null) {
-                ucTarjetaCirculacion1.CargarSubmarcas(Array.Empty<SubmarcaDto>());
+                Mostrar.Mensaje("Adevertencia", "Debe ingresar un marca válida.");
+                return;
+            }
+            if (modelo <= 0) {
+                Mostrar.Mensaje("Adevertencia", "Debe ingresar un modelo válido.");
                 return;
             }
 
@@ -232,17 +239,15 @@ namespace FrmComun.CapturaCentralizada {
             ucTarjetaCirculacion1.CargarSubmarcas(_catalogos.Submarcas);
         }
         #endregion
+        
+        
+        
+        
         /*
             REVISAR PARA CREAR LA VERIFICACION, 
             YA QUE AHORA SE CREA DESDE EL MODULO DE ACCESO, 
             Y NO DESDE EL FORMULARIO DE CAPTURA
          */
-
-
-
-
-
-
         #region Crear verificacion 
         private async void ucAccesoConsulta1_CrearVerificacion(object? sender, CrearVerificacionEventArgs e) {
             var datos = e.Datos;
@@ -280,24 +285,37 @@ namespace FrmComun.CapturaCentralizada {
                         SrvWebFisicoMecanica: _datosFisicoMecanica?.documentalAprobada ?? false
                     );
 
-                if (r.MensajeId != 0 && r.MensajeId != 50789) {
+                // 50646.- No hay conexion al web service de finanzas
+                if (r.MensajeId != 0 && r.MensajeId != 50789 && r.MensajeId != 50646) {
                     var error = await repo.MensajeIdSQL(connApp, $"Error en SpAppCapturaIniciaWebSrv2026 {r.MensajeId}", r.MensajeId);
-                    Mostrar.Mensaje("Error al iniciar verificación", error.Mensaje);
-                    if (r.MensajeId == 50777 || r.MensajeId == 53325) {
+                    Mostrar.Mensaje("Advertencia al iniciar verificación", error.Mensaje);
+                    //50777.-	No se puede iniciar una nueva captura mientras exista un proceso de verificación activo con la misma placa
+                    //53325.-   NO CUMPLE CON LA DOCUMENTAL PARA PRUEBA FÍSICO MÉCANICA
+                    if (r.MensajeId == 50690) {
+                        SivevLogger.Warning("No hay comunicacion a la SMA, El enlace VPN no esta activo (50690)", SivevOrigen.WebServicesCaptura);
+                    }
+                    if (r.MensajeId == 50777 || r.MensajeId == 53325 || r.MensajeId == 50690) {
                         ucAccesoConsulta1_CapturaCancelada(true);
                     }
                     return;
                 }
+                //50789.-   La placa presenta adeudos de tenencias o de infracciones de tránsito al GDF.
+                //La prueba no puede continuar.
+                //Avance el vehículo al área de entrega de resultados
                 if (r.MensajeId != 0 && r.MensajeId == 50789) {
                     string detalleAdeudos = ConstruirMensajeAdeudos(_datosFotocivicas);
 
                     Mostrar.Mensaje("Acceso rechazado", detalleAdeudos);
+                    SivevLogger.Error("Acceso rechazado por adeudos pendientes.", SivevOrigen.WebServicesCaptura);
                     ucAccesoConsulta1_CapturaCancelada(true);
                     return;
                 }
-
+                if (r.MensajeId == 50646) {
+                    SivevLogger.Warning("Se permite continuar la captura por falta de conexión con Finanzas (50646).", SivevOrigen.WebServicesCaptura);
+                }
                 if (r.VerificacionId is null) {
                     Mostrar.Mensaje("Error", "No se recibió un identificador de verificación.");
+                    ucAccesoConsulta1_CapturaCancelada(true);
                     return;
                 }
                 _verificacionId = r.VerificacionId.Value;
@@ -553,7 +571,7 @@ namespace FrmComun.CapturaCentralizada {
 
 
         #region Seleccionar vehiculo
-        private void ucSeleccionVehiculo1_Seleccionar(object? sender, EventArgs e) {
+        private async void ucSeleccionVehiculo1_Seleccionar(object? sender, EventArgs e) {
             var vehiculo = ucSeleccionVehiculo1.VehiculoSeleccionado;
 
             if (vehiculo is null)
@@ -567,22 +585,34 @@ namespace FrmComun.CapturaCentralizada {
             int modelo = vehiculo.Modelo;
             byte combustibleId = vehiculo.CombustibleId;
 
+            //*
+            Mostrar.Mensaje("DataSet", $"vin: {vin}\nMarcaId: {marcaId}\n" +
+                $"Submarca: {submarcaId}\n" +
+                $"Modelo: {modelo}\n" +
+                $"Combustible: {combustibleId}");
+            //*/
 
-            //Mostrar.Mensaje("DataSet", $"vin: {vin}\nMarcaId: {marcaId}\nSubmarca: {submarcaId}\nModelo: {modelo}\nCombustible: {combustibleId}");
 
 
+            ucTarjetaCirculacion1.EstablecerModelo(modelo);
             ucTarjetaCirculacion1.SeleccionarMarca(marcaId);
             ucTarjetaCirculacion1.SeleccionarSubMarca(submarcaId);
-            ucTarjetaCirculacion1.EstablecerModelo(modelo);
-            ucTarjetaCirculacion1.SeleccionarCombustible(combustibleId);
+
+
+
+            
+            
+            
             if (vehiculo.ApelPaterno.Equals("DESCONOCIDO") && vehiculo.ApelMaterno.Equals("DESCONOCIDO")) {
                 ucTarjetaCirculacion1.EstablecerPersonaMoral(vehiculo.Nombre);
             } else {
                 ucTarjetaCirculacion1.EstablecerPersonaFisica(vehiculo.Nombre, vehiculo.ApelPaterno, vehiculo.ApelMaterno);
             }
+            
             ucTarjetaCirculacion1.CargarTarjetaForlio(vehiculo.TarjetaFolio);
             ucTarjetaCirculacion1.CargarFechaTC(vehiculo.TarjetaFecha.Value);
-            ucTarjetaCirculacion1.LimitarCombustiblesTubosDeEscape(ucAccesoConsulta1.byMotivoAccesoId);
+            ucTarjetaCirculacion1.LimitarCombustiblesTubosDeEscape(ucAccesoConsulta1.byMotivoAccesoId, combustibleId);
+            //ucTarjetaCirculacion1.SeleccionarCombustible(combustibleId);
         }
         #endregion
         #region Editar Tarjeta de Circulacion 
@@ -655,7 +685,8 @@ namespace FrmComun.CapturaCentralizada {
                         tubosEscape:  ucTarjetaCirculacion1.TubosEscape,
                         imagenFactura: new byte[] { 0x00, 0x00, 0x00 },
                         imagenTarjetaCirculacion: new byte[] { 0x00, 0x00, 0x00 },
-                        ClaveVehicular: ucTarjetaCirculacion1.ClaveVehicular ?? 0
+                        ClaveVehicular: ucTarjetaCirculacion1.ClaveVehicular ?? 0,
+                        TarjetaCirculacionElectronica: ucTarjetaCirculacion1.TarjetaCirculacionElectronica
                     );
 
                 if (r.MensajeId != 0) {

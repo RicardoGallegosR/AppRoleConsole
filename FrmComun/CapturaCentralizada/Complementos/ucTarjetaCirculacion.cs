@@ -14,12 +14,14 @@ namespace FrmComun.CapturaCentralizada.Complementos {
         public string ApellidoPaterno => txtApellidoPaterno.Text.Trim();
         public string ApellidoMaterno => txtApellidoMaterno.Text.Trim();
         public bool EsPersonaFisica => cbTipoPersona.Checked;
+        public bool TarjetaCirculacionElectronica => cbTCElectronica.Checked;
 
         public DateTime FechaTC => dtpFTC.Value;
         public int Modelo => (int)nudModelo.Value;
         public string FolioTarjetaCirculacion => txtFolioTC.Text.Trim();
+
         public byte TubosEscape => (byte)nudTubosEscape.Value;
-        public int? ClaveVehicular => int.TryParse(txtClaveVehicular.Text.Trim(), out int clave) ? clave: 0; 
+        public int? ClaveVehicular => int.TryParse(txtClaveVehicular.Text.Trim(), out int clave) ? clave : 0;
         public event EventHandler? SubmarcaSeleccionada;
 
         private const int LongitudMinClaveVehicular = 3;
@@ -115,20 +117,18 @@ namespace FrmComun.CapturaCentralizada.Complementos {
 
 
 
-        public void SeleccionarMarca(int marcaId) {
-            if (cbMarcas.DataSource is null)
-                return;
-            cbMarcas.SelectedValue = marcaId;
-        }
-        public void SeleccionarSubMarca(int submarcaId) {
-            if (cbSubmarcas.DataSource is null)
-                return;
-            cbSubmarcas.SelectedValue = submarcaId;
-        }
+        
         public void SeleccionarCombustible(byte combustibleId) {
             if (cbCombustibles.DataSource is null)
                 return;
             cbCombustibles.SelectedValue = combustibleId;
+
+            if (cbCombustibles.SelectedIndex == -1) {
+                Mostrar.Mensaje(
+                    "Combustible no encontrado",
+                    $"No se pudo seleccionar el combustible con ID: {combustibleId}"
+                );
+            }
         }
 
         public void CargarTarjetaForlio(string TCFolio) {
@@ -157,13 +157,7 @@ namespace FrmComun.CapturaCentralizada.Complementos {
             lblApellidoMaterno.Visible = personaFisica;
             txtApellidoMaterno.Visible = personaFisica;
         }
-        public void CargarMarcas(IEnumerable<MarcasDto> marcas) {
-            cbMarcas.DataSource = null;
-            cbMarcas.DisplayMember = nameof(MarcasDto.Marca);
-            cbMarcas.ValueMember = nameof(MarcasDto.MarcaId);
-            cbMarcas.DataSource = marcas.ToList();
-            //cbMarcas.SelectedIndex = -1;
-        }
+       
 
 
 
@@ -180,16 +174,7 @@ namespace FrmComun.CapturaCentralizada.Complementos {
             txtApellidoPaterno.Clear();
             txtApellidoMaterno.Clear();
         }
-        public int? MarcaId => cbMarcas.SelectedValue is int id ? id : null;
-        public string Marca => cbMarcas.SelectedItem is MarcasDto marca ? marca.Marca : string.Empty;
-
-        public void CargarSubmarcas(IEnumerable<SubmarcaDto> submarcas) {
-            cbSubmarcas.DataSource = null;
-            cbSubmarcas.DisplayMember = nameof(SubmarcaDto.Submarca);
-            cbSubmarcas.ValueMember = nameof(SubmarcaDto.SubmarcaId);
-            cbSubmarcas.DataSource = submarcas.ToList();
-            //cbSubmarcas.SelectedIndex = -1;
-        }
+        
 
         public void CargarCombustibles(IEnumerable<CombustibleDto> combustibleDtos) {
             _combustiblesOriginales = combustibleDtos.ToList();
@@ -207,6 +192,35 @@ namespace FrmComun.CapturaCentralizada.Complementos {
 
 
         public byte? CombustibleId => cbCombustibles.SelectedValue is null ? null : Convert.ToByte(cbCombustibles.SelectedValue);
+
+
+        public int? MarcaId => cbMarcas.SelectedValue is int id ? id : null;
+        public string Marca => cbMarcas.SelectedItem is MarcasDto marca ? marca.Marca : string.Empty;
+        public void CargarMarcas(IEnumerable<MarcasDto> marcas) {
+            cbMarcas.DataSource = null;
+            cbMarcas.DisplayMember = nameof(MarcasDto.Marca);
+            cbMarcas.ValueMember = nameof(MarcasDto.MarcaId);
+            cbMarcas.DataSource = marcas.ToList();
+            //cbMarcas.SelectedIndex = -1;
+        }
+        public void CargarSubmarcas(IEnumerable<SubmarcaDto> submarcas) {
+            cbSubmarcas.DataSource = null;
+            cbSubmarcas.DisplayMember = nameof(SubmarcaDto.Submarca);
+            cbSubmarcas.ValueMember = nameof(SubmarcaDto.SubmarcaId);
+            cbSubmarcas.DataSource = submarcas.ToList();
+            //cbSubmarcas.SelectedIndex = -1;
+        }
+        public void SeleccionarMarca(int marcaId) {
+            if (cbMarcas.DataSource is null)
+                return;
+            cbMarcas.SelectedValue = marcaId;
+        }
+        public void SeleccionarSubMarca(int submarcaId) {
+            if (cbSubmarcas.DataSource is null)
+                return;
+            cbSubmarcas.SelectedValue = submarcaId;
+        }
+
 
         private void cbSubmarcas_KeyDown(object? sender, KeyEventArgs e) {
             if (e.KeyCode != Keys.Enter)
@@ -266,7 +280,7 @@ namespace FrmComun.CapturaCentralizada.Complementos {
             //btnGuardar.Enabled = editar;
         }
 
-        public void LimitarCombustiblesTubosDeEscape(byte? MotivoAcceso) {
+        public void LimitarCombustiblesTubosDeEscape(byte? MotivoAcceso, byte CombustibleId = 1) {
             if (MotivoAcceso == 1) {
                 // Vehículo a diésel
                 nudTubosEscape.Minimum = 1;
@@ -279,8 +293,12 @@ namespace FrmComun.CapturaCentralizada.Complementos {
                 nudTubosEscape.Minimum = 0;
                 nudTubosEscape.Maximum = 0;
                 nudTubosEscape.Value = 0;
+                nudTubosEscape.ReadOnly = true;
+                nudTubosEscape.Increment = 0;
+
                 var combustiblesSinDiesel = _combustiblesOriginales.Where(c => c.CombustibleId != 2).ToList();
                 ActualizarCombustibles(combustiblesSinDiesel);
+                SeleccionarCombustible(CombustibleId);
             }
         }
 
@@ -293,20 +311,36 @@ namespace FrmComun.CapturaCentralizada.Complementos {
         public int? SubmarcaId => cbSubmarcas.SelectedValue is null ? null : Convert.ToInt32(cbSubmarcas.SelectedValue);
         public string Submarca => cbSubmarcas.SelectedItem is SubmarcaDto submarca ? submarca.Submarca : string.Empty;
 
+
+
+
+
         private void btnEditar_Click(object sender, EventArgs e) => Editar?.Invoke(this, e);
         private void btnGuardar_Click(object sender, EventArgs e) => Guardar?.Invoke(this, e);
 
         private void txtClaveVehicular_TextChanged(object sender, EventArgs e) {
+            if (cbTCElectronica.Checked) {
+                btnGuardar.Enabled = true;
+
+                txtClaveVehicular.PasswordChar = '\0';
+                lblConfirmarCV.Visible = false;
+                txtConfirmarClaveVehicular.Visible = false;
+
+                _erroresConfirmacionClaveVehicular = 0;
+                return;
+            }
+
             btnGuardar.Enabled = false;
 
-            if (txtClaveVehicular.Text.Length <= LongitudClaveVehicular && txtClaveVehicular.Text.Length >= LongitudMinClaveVehicular) {
+            if (txtClaveVehicular.Text.Length <= LongitudClaveVehicular &&
+                txtClaveVehicular.Text.Length >= LongitudMinClaveVehicular) {
+
                 txtClaveVehicular.PasswordChar = '●';
                 lblConfirmarCV.Visible = true;
                 txtConfirmarClaveVehicular.Visible = true;
                 txtConfirmarClaveVehicular.Clear();
 
                 _erroresConfirmacionClaveVehicular = 0;
-                //txtConfirmarClaveVehicular.Focus();
 
                 return;
             }
@@ -315,6 +349,7 @@ namespace FrmComun.CapturaCentralizada.Complementos {
             lblConfirmarCV.Visible = false;
             txtConfirmarClaveVehicular.Visible = false;
             txtConfirmarClaveVehicular.Clear();
+
             _erroresConfirmacionClaveVehicular = 0;
         }
 
@@ -370,7 +405,11 @@ namespace FrmComun.CapturaCentralizada.Complementos {
         }
 
         private void txtConfirmarClaveVehicular_TextChanged(object sender, EventArgs e) {
-            btnGuardar.Enabled = txtClaveVehicular.Text.Length >= LongitudMinClaveVehicular && txtClaveVehicular.Text.Length <= LongitudClaveVehicular && txtClaveVehicular.Text.Equals(txtConfirmarClaveVehicular.Text, StringComparison.OrdinalIgnoreCase);
+            btnGuardar.Enabled =
+                                    cbTCElectronica.Checked ||
+                                    (txtClaveVehicular.Text.Length >= LongitudMinClaveVehicular &&
+                                     txtClaveVehicular.Text.Length <= LongitudClaveVehicular &&
+                                     txtClaveVehicular.Text.Equals(txtConfirmarClaveVehicular.Text, StringComparison.OrdinalIgnoreCase));
         }
 
         private void txtConfirmarClaveVehicular_KeyDown(object sender, KeyEventArgs e) {
@@ -386,5 +425,24 @@ namespace FrmComun.CapturaCentralizada.Complementos {
             btnGuardar.PerformClick();
         }
 
+        private void cbTCElectronica_CheckedChanged(object sender, EventArgs e) {
+            if (cbTCElectronica.Checked) {
+                txtClaveVehicular.Clear();
+                txtConfirmarClaveVehicular.Clear();
+
+                txtClaveVehicular.Enabled = false;
+                txtConfirmarClaveVehicular.Enabled = false;
+
+                lblConfirmarCV.Visible = false;
+                txtConfirmarClaveVehicular.Visible = false;
+
+                btnGuardar.Enabled = true;
+
+            } else {
+                txtClaveVehicular.Enabled = true;
+                txtConfirmarClaveVehicular.Enabled = true;
+                btnGuardar.Enabled = false;
+            }
+        }
     }
 }

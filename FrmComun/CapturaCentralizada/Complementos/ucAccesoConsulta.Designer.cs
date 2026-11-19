@@ -118,8 +118,8 @@
             tableLayoutPanel2.Location = new Point(0, 0);
             tableLayoutPanel2.Name = "tableLayoutPanel2";
             tableLayoutPanel2.RowCount = 2;
-            tableLayoutPanel2.RowStyles.Add(new RowStyle(SizeType.Percent, 15F));
-            tableLayoutPanel2.RowStyles.Add(new RowStyle(SizeType.Percent, 85F));
+            tableLayoutPanel2.RowStyles.Add(new RowStyle(SizeType.Percent, 37.00306F));
+            tableLayoutPanel2.RowStyles.Add(new RowStyle(SizeType.Percent, 62.99694F));
             tableLayoutPanel2.Size = new Size(417, 327);
             tableLayoutPanel2.TabIndex = 0;
             // 
@@ -132,7 +132,7 @@
             flpPlacasServicios.Dock = DockStyle.Fill;
             flpPlacasServicios.Location = new Point(3, 3);
             flpPlacasServicios.Name = "flpPlacasServicios";
-            flpPlacasServicios.Size = new Size(411, 43);
+            flpPlacasServicios.Size = new Size(411, 115);
             flpPlacasServicios.TabIndex = 0;
             // 
             // lblPlaca
@@ -188,7 +188,7 @@
             // scWeb
             // 
             scWeb.Dock = DockStyle.Fill;
-            scWeb.Location = new Point(3, 52);
+            scWeb.Location = new Point(3, 124);
             scWeb.Name = "scWeb";
             scWeb.Orientation = Orientation.Horizontal;
             // 
@@ -199,8 +199,8 @@
             // scWeb.Panel2
             // 
             scWeb.Panel2.Controls.Add(pnlFM);
-            scWeb.Size = new Size(411, 272);
-            scWeb.SplitterDistance = 98;
+            scWeb.Size = new Size(411, 200);
+            scWeb.SplitterDistance = 72;
             scWeb.SplitterWidth = 1;
             scWeb.TabIndex = 0;
             scWeb.TabStop = false;
@@ -213,7 +213,7 @@
             pnlCitas.Dock = DockStyle.Fill;
             pnlCitas.Location = new Point(0, 0);
             pnlCitas.Name = "pnlCitas";
-            pnlCitas.Size = new Size(411, 98);
+            pnlCitas.Size = new Size(411, 72);
             pnlCitas.TabIndex = 0;
             // 
             // lblStatusCitas
@@ -223,7 +223,7 @@
             lblStatusCitas.ForeColor = Color.Black;
             lblStatusCitas.Location = new Point(0, 23);
             lblStatusCitas.Name = "lblStatusCitas";
-            lblStatusCitas.Size = new Size(411, 75);
+            lblStatusCitas.Size = new Size(411, 49);
             lblStatusCitas.TabIndex = 0;
             lblStatusCitas.Text = ".";
             // 
@@ -256,7 +256,7 @@
             pnlFM.Dock = DockStyle.Fill;
             pnlFM.Location = new Point(0, 0);
             pnlFM.Name = "pnlFM";
-            pnlFM.Size = new Size(411, 173);
+            pnlFM.Size = new Size(411, 127);
             pnlFM.TabIndex = 0;
             // 
             // lblStatusFM
@@ -266,7 +266,7 @@
             lblStatusFM.ForeColor = Color.Black;
             lblStatusFM.Location = new Point(0, 43);
             lblStatusFM.Name = "lblStatusFM";
-            lblStatusFM.Size = new Size(411, 130);
+            lblStatusFM.Size = new Size(411, 84);
             lblStatusFM.TabIndex = 0;
             lblStatusFM.Text = ".";
             // 

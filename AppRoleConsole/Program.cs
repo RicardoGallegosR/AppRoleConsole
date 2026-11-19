@@ -185,7 +185,7 @@ class Program {
                         codigoProtocolo: 15765
                         );
 
-            await repo.PrintIfMsgAsync(connApp, "SpAppCapturaInspeccionObdSetAsync", rObd.MensajeId);
+            await repo.MensajeIdSQL(connApp, "SpAppCapturaInspeccionObdSetAsync", rObd.MensajeId);
 
             if (!rObd.Ok) {
                 if (rObd.MensajeId == 0)

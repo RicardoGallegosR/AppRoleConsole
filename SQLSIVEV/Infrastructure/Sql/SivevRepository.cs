@@ -574,7 +574,7 @@ namespace SQLSIVEV.Infrastructure.Sql {
 
         #endregion
         #region Captura de datos de Tarjeta de circulación
-        public async Task<SpAppCapturaDatosSetResult> SpAppCapturaDatosSet2026Async(SqlConnection cnn, Guid estacionId,  Guid accesoId, Guid verificacionId, Guid verificacionAntId, int submarcaId, int ClaveVehicular, byte combustibleId, bool esEmpresa, string nombre, string apelPaterno, string apelMaterno, string tarjetaFolio, string FacturaFolio, DateTime tarjetaFecha, byte tubosEscape, byte[] imagenFactura, byte[] imagenTarjetaCirculacion, CancellationToken ct = default) {
+        public async Task<SpAppCapturaDatosSetResult> SpAppCapturaDatosSet2026Async(SqlConnection cnn, Guid estacionId,  Guid accesoId, Guid verificacionId, Guid verificacionAntId, int submarcaId, int ClaveVehicular, byte combustibleId, bool esEmpresa, string nombre, string apelPaterno, string apelMaterno, string tarjetaFolio, string FacturaFolio, DateTime tarjetaFecha, byte tubosEscape, byte[] imagenFactura, byte[] imagenTarjetaCirculacion, bool TarjetaCirculacionElectronica,CancellationToken ct = default) {
             ArgumentNullException.ThrowIfNull(cnn);
             using var cmd = new SqlCommand("VfcCaptura.SpAppCapturaDatos2026Set", cnn) {
                 CommandType = CommandType.StoredProcedure
@@ -616,6 +616,10 @@ namespace SQLSIVEV.Infrastructure.Sql {
             cmd.Parameters.Add("@vcFacturaFolio", SqlDbType.VarChar, 11).Value = FacturaFolio;
             cmd.Parameters.Add("@sdTarjetaFecha", SqlDbType.SmallDateTime).Value = tarjetaFecha;
             cmd.Parameters.Add("@tiTubosEscape",  SqlDbType.TinyInt).Value = tubosEscape;
+            cmd.Parameters.Add("@bTarjetaCirculacionElectronica", SqlDbType.Bit).Value = TarjetaCirculacionElectronica;
+
+
+
             SivevLogger.Information($"TubosEscape: {tubosEscape}, Tipo: {tubosEscape.GetType().Name}", SivevOrigen.Captura);
             // Imágenes
             cmd.Parameters.Add("@imagenFactura",SqlDbType.Image).Value = imagenFactura ?? Array.Empty<byte>();

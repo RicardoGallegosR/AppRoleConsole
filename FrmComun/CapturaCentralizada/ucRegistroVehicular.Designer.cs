@@ -38,10 +38,10 @@ namespace FrmComun.CapturaCentralizada {
             ucVisitante1 = new FrmComun.CapturaCentralizada.Complementos.ucVisitante();
             tpTC = new TabPage();
             tlpFila2 = new TableLayoutPanel();
-            gbTarjetaCirculacion = new GroupBox();
-            ucTarjetaCirculacion1 = new FrmComun.CapturaCentralizada.Complementos.ucTarjetaCirculacion();
             gbSeleccionVehicular = new GroupBox();
             ucSeleccionVehiculo1 = new FrmComun.CapturaCentralizada.Complementos.ucSeleccionVehiculo();
+            gbTarjetaCirculacion = new GroupBox();
+            ucTarjetaCirculacion1 = new FrmComun.CapturaCentralizada.Complementos.ucTarjetaCirculacion();
             tpDocumentosAdicionales = new TabPage();
             tlpFila3 = new TableLayoutPanel();
             gbEscaneoDocumentos = new GroupBox();
@@ -67,8 +67,8 @@ namespace FrmComun.CapturaCentralizada {
             gbVisitante.SuspendLayout();
             tpTC.SuspendLayout();
             tlpFila2.SuspendLayout();
-            gbTarjetaCirculacion.SuspendLayout();
             gbSeleccionVehicular.SuspendLayout();
+            gbTarjetaCirculacion.SuspendLayout();
             tpDocumentosAdicionales.SuspendLayout();
             tlpFila3.SuspendLayout();
             gbEscaneoDocumentos.SuspendLayout();
@@ -161,7 +161,7 @@ namespace FrmComun.CapturaCentralizada {
             ucAccesoConsulta1.Monetarias = "STATUS MONETARIAS\r\n";
             ucAccesoConsulta1.MotivoAccesoId = null;
             ucAccesoConsulta1.Name = "ucAccesoConsulta1";
-            ucAccesoConsulta1.Placa = "";
+            ucAccesoConsulta1.Placa = null;
             ucAccesoConsulta1.Size = new Size(573, 512);
             ucAccesoConsulta1.TabIndex = 0;
             ucAccesoConsulta1.Tenencias = "STATUS TENENCIAS";
@@ -228,53 +228,28 @@ namespace FrmComun.CapturaCentralizada {
             // tpTC
             // 
             tpTC.Controls.Add(tlpFila2);
-            tpTC.Location = new Point(4, 34);
+            tpTC.Location = new Point(4, 24);
             tpTC.Name = "tpTC";
             tpTC.Padding = new Padding(3);
-            tpTC.Size = new Size(1001, 568);
+            tpTC.Size = new Size(192, 72);
             tpTC.TabIndex = 0;
             tpTC.Text = "Tarjeta de Circulación";
             tpTC.UseVisualStyleBackColor = true;
             // 
             // tlpFila2
             // 
-            tlpFila2.ColumnCount = 2;
-            tlpFila2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 51.4572868F));
-            tlpFila2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48.5427132F));
-            tlpFila2.Controls.Add(gbTarjetaCirculacion, 1, 0);
+            tlpFila2.ColumnCount = 1;
+            tlpFila2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             tlpFila2.Controls.Add(gbSeleccionVehicular, 0, 0);
+            tlpFila2.Controls.Add(gbTarjetaCirculacion, 0, 1);
             tlpFila2.Dock = DockStyle.Fill;
             tlpFila2.Location = new Point(3, 3);
             tlpFila2.Name = "tlpFila2";
-            tlpFila2.RowCount = 1;
-            tlpFila2.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            tlpFila2.RowStyles.Add(new RowStyle(SizeType.Absolute, 20F));
-            tlpFila2.Size = new Size(995, 562);
+            tlpFila2.RowCount = 2;
+            tlpFila2.RowStyles.Add(new RowStyle(SizeType.Percent, 25F));
+            tlpFila2.RowStyles.Add(new RowStyle(SizeType.Percent, 75F));
+            tlpFila2.Size = new Size(186, 66);
             tlpFila2.TabIndex = 0;
-            // 
-            // gbTarjetaCirculacion
-            // 
-            gbTarjetaCirculacion.BackColor = SystemColors.Window;
-            gbTarjetaCirculacion.Controls.Add(ucTarjetaCirculacion1);
-            gbTarjetaCirculacion.Dock = DockStyle.Fill;
-            gbTarjetaCirculacion.Font = new Font("Segoe UI", 11.25F, FontStyle.Bold | FontStyle.Italic);
-            gbTarjetaCirculacion.ForeColor = Color.Crimson;
-            gbTarjetaCirculacion.Location = new Point(517, 5);
-            gbTarjetaCirculacion.Margin = new Padding(5);
-            gbTarjetaCirculacion.Name = "gbTarjetaCirculacion";
-            gbTarjetaCirculacion.Padding = new Padding(10);
-            gbTarjetaCirculacion.Size = new Size(473, 552);
-            gbTarjetaCirculacion.TabIndex = 0;
-            gbTarjetaCirculacion.TabStop = false;
-            gbTarjetaCirculacion.Text = "TARJETA DE CIRCULACIÓN";
-            // 
-            // ucTarjetaCirculacion1
-            // 
-            ucTarjetaCirculacion1.Dock = DockStyle.Fill;
-            ucTarjetaCirculacion1.Location = new Point(10, 30);
-            ucTarjetaCirculacion1.Name = "ucTarjetaCirculacion1";
-            ucTarjetaCirculacion1.Size = new Size(453, 512);
-            ucTarjetaCirculacion1.TabIndex = 0;
             // 
             // gbSeleccionVehicular
             // 
@@ -287,26 +262,51 @@ namespace FrmComun.CapturaCentralizada {
             gbSeleccionVehicular.Margin = new Padding(5);
             gbSeleccionVehicular.Name = "gbSeleccionVehicular";
             gbSeleccionVehicular.Padding = new Padding(10);
-            gbSeleccionVehicular.Size = new Size(502, 552);
+            gbSeleccionVehicular.Size = new Size(176, 6);
             gbSeleccionVehicular.TabIndex = 0;
             gbSeleccionVehicular.TabStop = false;
             gbSeleccionVehicular.Text = "SELECCION DE VEHICULO";
             // 
             // ucSeleccionVehiculo1
             // 
-            ucSeleccionVehiculo1.Dock = DockStyle.Fill;
+            ucSeleccionVehiculo1.AutoScroll = true;
+            ucSeleccionVehiculo1.Dock = DockStyle.Top;
             ucSeleccionVehiculo1.Location = new Point(10, 30);
             ucSeleccionVehiculo1.Name = "ucSeleccionVehiculo1";
-            ucSeleccionVehiculo1.Size = new Size(482, 512);
+            ucSeleccionVehiculo1.Size = new Size(156, 191);
             ucSeleccionVehiculo1.TabIndex = 0;
+            // 
+            // gbTarjetaCirculacion
+            // 
+            gbTarjetaCirculacion.BackColor = SystemColors.Window;
+            gbTarjetaCirculacion.Controls.Add(ucTarjetaCirculacion1);
+            gbTarjetaCirculacion.Dock = DockStyle.Fill;
+            gbTarjetaCirculacion.Font = new Font("Segoe UI", 11.25F, FontStyle.Bold | FontStyle.Italic);
+            gbTarjetaCirculacion.ForeColor = Color.Crimson;
+            gbTarjetaCirculacion.Location = new Point(5, 21);
+            gbTarjetaCirculacion.Margin = new Padding(5);
+            gbTarjetaCirculacion.Name = "gbTarjetaCirculacion";
+            gbTarjetaCirculacion.Padding = new Padding(10);
+            gbTarjetaCirculacion.Size = new Size(176, 40);
+            gbTarjetaCirculacion.TabIndex = 0;
+            gbTarjetaCirculacion.TabStop = false;
+            gbTarjetaCirculacion.Text = "TARJETA DE CIRCULACIÓN";
+            // 
+            // ucTarjetaCirculacion1
+            // 
+            ucTarjetaCirculacion1.Dock = DockStyle.Fill;
+            ucTarjetaCirculacion1.Location = new Point(10, 30);
+            ucTarjetaCirculacion1.Name = "ucTarjetaCirculacion1";
+            ucTarjetaCirculacion1.Size = new Size(156, 0);
+            ucTarjetaCirculacion1.TabIndex = 0;
             // 
             // tpDocumentosAdicionales
             // 
             tpDocumentosAdicionales.Controls.Add(tlpFila3);
-            tpDocumentosAdicionales.Location = new Point(4, 24);
+            tpDocumentosAdicionales.Location = new Point(4, 34);
             tpDocumentosAdicionales.Name = "tpDocumentosAdicionales";
             tpDocumentosAdicionales.Padding = new Padding(3);
-            tpDocumentosAdicionales.Size = new Size(192, 72);
+            tpDocumentosAdicionales.Size = new Size(1001, 568);
             tpDocumentosAdicionales.TabIndex = 0;
             tpDocumentosAdicionales.Text = "Documentos Adicionales";
             tpDocumentosAdicionales.UseVisualStyleBackColor = true;
@@ -323,7 +323,7 @@ namespace FrmComun.CapturaCentralizada {
             tlpFila3.Name = "tlpFila3";
             tlpFila3.RowCount = 1;
             tlpFila3.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            tlpFila3.Size = new Size(186, 66);
+            tlpFila3.Size = new Size(995, 562);
             tlpFila3.TabIndex = 0;
             // 
             // gbEscaneoDocumentos
@@ -333,11 +333,11 @@ namespace FrmComun.CapturaCentralizada {
             gbEscaneoDocumentos.Dock = DockStyle.Fill;
             gbEscaneoDocumentos.Font = new Font("Segoe UI", 11.25F, FontStyle.Bold | FontStyle.Italic);
             gbEscaneoDocumentos.ForeColor = Color.Crimson;
-            gbEscaneoDocumentos.Location = new Point(88, 5);
+            gbEscaneoDocumentos.Location = new Point(452, 5);
             gbEscaneoDocumentos.Margin = new Padding(5);
             gbEscaneoDocumentos.Name = "gbEscaneoDocumentos";
             gbEscaneoDocumentos.Padding = new Padding(10);
-            gbEscaneoDocumentos.Size = new Size(93, 56);
+            gbEscaneoDocumentos.Size = new Size(538, 552);
             gbEscaneoDocumentos.TabIndex = 0;
             gbEscaneoDocumentos.TabStop = false;
             gbEscaneoDocumentos.Text = "ESCANEO DE DOCUMENTOS";
@@ -346,9 +346,10 @@ namespace FrmComun.CapturaCentralizada {
             // 
             ucEscaneoDocumentos1.Dock = DockStyle.Fill;
             ucEscaneoDocumentos1.Location = new Point(10, 30);
+            ucEscaneoDocumentos1.Margin = new Padding(4);
             ucEscaneoDocumentos1.Name = "ucEscaneoDocumentos1";
             ucEscaneoDocumentos1.RutaBase = "";
-            ucEscaneoDocumentos1.Size = new Size(73, 16);
+            ucEscaneoDocumentos1.Size = new Size(518, 512);
             ucEscaneoDocumentos1.TabIndex = 0;
             ucEscaneoDocumentos1.VerificacionId = null;
             // 
@@ -363,7 +364,7 @@ namespace FrmComun.CapturaCentralizada {
             gbDocumentosAdicionales.Margin = new Padding(5);
             gbDocumentosAdicionales.Name = "gbDocumentosAdicionales";
             gbDocumentosAdicionales.Padding = new Padding(10);
-            gbDocumentosAdicionales.Size = new Size(73, 56);
+            gbDocumentosAdicionales.Size = new Size(437, 552);
             gbDocumentosAdicionales.TabIndex = 0;
             gbDocumentosAdicionales.TabStop = false;
             gbDocumentosAdicionales.Text = "DOCUMENTOS ADICIONALES (EXPEDIENTE)";
@@ -373,7 +374,7 @@ namespace FrmComun.CapturaCentralizada {
             ucDocumentosAdicionales1.Dock = DockStyle.Fill;
             ucDocumentosAdicionales1.Location = new Point(10, 30);
             ucDocumentosAdicionales1.Name = "ucDocumentosAdicionales1";
-            ucDocumentosAdicionales1.Size = new Size(53, 16);
+            ucDocumentosAdicionales1.Size = new Size(417, 512);
             ucDocumentosAdicionales1.TabIndex = 0;
             // 
             // pnlHeader
@@ -520,8 +521,8 @@ namespace FrmComun.CapturaCentralizada {
             gbVisitante.ResumeLayout(false);
             tpTC.ResumeLayout(false);
             tlpFila2.ResumeLayout(false);
-            gbTarjetaCirculacion.ResumeLayout(false);
             gbSeleccionVehicular.ResumeLayout(false);
+            gbTarjetaCirculacion.ResumeLayout(false);
             tpDocumentosAdicionales.ResumeLayout(false);
             tlpFila3.ResumeLayout(false);
             gbEscaneoDocumentos.ResumeLayout(false);
@@ -562,13 +563,13 @@ namespace FrmComun.CapturaCentralizada {
         private GroupBox gbEscaneoDocumentos;
         private GroupBox gbDocumentosAdicionales;
         private Panel pnlRegistro;
-        private Complementos.ucVinModelo ucVinModelo1;
-        private Complementos.ucVisitante ucVisitante1;
-        private Complementos.ucTarjetaCirculacion ucTarjetaCirculacion1;
-        private Complementos.ucSeleccionVehiculo ucSeleccionVehiculo1;
-        private Complementos.ucEscaneoDocumentos ucEscaneoDocumentos1;
-        private Complementos.ucDocumentosAdicionales ucDocumentosAdicionales1;
         private GroupBox gbAcceso;
         private Complementos.ucAccesoConsulta ucAccesoConsulta1;
+        private Complementos.ucVinModelo ucVinModelo1;
+        private Complementos.ucVisitante ucVisitante1;
+        private Complementos.ucSeleccionVehiculo ucSeleccionVehiculo1;
+        private Complementos.ucTarjetaCirculacion ucTarjetaCirculacion1;
+        private Complementos.ucEscaneoDocumentos ucEscaneoDocumentos1;
+        private Complementos.ucDocumentosAdicionales ucDocumentosAdicionales1;
     }
 }

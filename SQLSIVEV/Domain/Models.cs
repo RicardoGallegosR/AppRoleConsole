@@ -376,7 +376,7 @@ namespace SQLSIVEV.Domain.Models {
         public int MensajeId { get; set; }
         public short Resultado { get; set; }
         public int ReturnCode { get; set; }
-        public bool? Ok => Resultado >= 0 && ReturnCode == 0 && MensajeId == 0;
+        public bool Ok => Resultado >= 0 && ReturnCode == 0 && MensajeId == 0;
     }
     public sealed class ResultadoSql {
         public short Resultado { get; set; }

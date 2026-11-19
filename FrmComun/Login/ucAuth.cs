@@ -1,4 +1,5 @@
-﻿using FrmComun.Utils;
+﻿using DPFP_SMA.Forms.Comun;
+using FrmComun.Utils;
 using Microsoft.Data.SqlClient;
 using SQLSIVEV.Domain.Models;
 using SQLSIVEV.Infrastructure.Sql;
@@ -23,14 +24,43 @@ namespace FrmComun.Login {
         private readonly short _opcionMenu;
         private readonly Guid _estacionId;
         private readonly short _centro;
+        private readonly string _dvar1 = "DESCONOCIDO", _dvar2 = "DESCONOCIDO", _dvar3 = "DESCONOCIDO",
+            _dvar4 = "DESCONOCIDO", _dvar5 = "DESCONOCIDO", _dvar17 = "DESCONOCIDO";
 
-        public ucAuth(SivevConnectionFactory sql, string roll, string passRoll, short opcionMenu, Guid estacionId, short centro) {
+        private readonly Guid _dvar16;
+
+
+        public ucAuth(SivevConnectionFactory sql, string roll, string passRoll, short opcionMenu, Guid estacionId, short centro,
+            Guid dvar16,
+            string dvar1 = "DESCONOCIDO",
+            string dvar2 = "DESCONOCIDO",
+            string dvar3 = "DESCONOCIDO",
+            string dvar4 = "DESCONOCIDO",
+            string dvar5 = "DESCONOCIDO",
+            string dvar17 = "DESCONOCIDO"
+            
+            ) {
+
+
+
+
             _sql = sql ?? throw new ArgumentNullException(nameof(sql));
             _roll = roll ?? throw new ArgumentNullException(nameof(roll));
             _passRoll = passRoll.ToUpper() ?? throw new ArgumentNullException(nameof(passRoll));
             _opcionMenu = opcionMenu;
             _estacionId = estacionId;
             _centro = centro;
+
+            _dvar1 = dvar1;
+            _dvar2 = dvar2;
+            _dvar3 = dvar3;
+            _dvar4 = dvar4;
+            _dvar5 = dvar5;
+            _dvar17 = dvar17;
+            _dvar16 = dvar16;
+
+
+
 
             InitializeComponent();
             ResetForm();
@@ -73,7 +103,7 @@ namespace FrmComun.Login {
             btnAcceder.Enabled = false;
             txbPassword.Enabled = false;
             lblPassword.Enabled = false;
-            lblPassword.Visible = true;
+            lblPassword.Visible = false;
             txbCredencial.Focus();
 
             ActualizarCredencial(validaCredencialNumerico(txbCredencial.Text));
@@ -125,35 +155,47 @@ namespace FrmComun.Login {
                     if (!ExisteHuella) {
                         MostrarPassword();
                     } else {
-                        Mostrar.Mensaje($"ERROR",$"Se detectó que la credencial {Credencial} tiene huella registrada, se procederá a verificarla.");
-                        /*
+                        //Mostrar.Mensaje($"ERROR",$"Se detectó que la credencial {Credencial} tiene huella registrada, se procederá a verificarla.");
+                        //*
                         var visual_48 = new DPFP_SMA.Models.VisualRegistroWindows {
                             dvar18 = txbCredencial.Text,
-                            dvar1 = _Visual.dvar1,
-                            dvar2 = _Visual.dvar2,
-                            dvar3 = _Visual.dvar3,
-                            dvar4 = _Visual.dvar4,
-                            dvar5 = _Visual.dvar5,
-                            dvar15 = _Visual.dvar15,
-                            dvar8 = _Visual.dvar8,
-                            dvar17 = _Visual.dvar17,
-                            dvar16 = _Visual.dvar16,
+                            dvar1 = _dvar1,
+                            dvar2 = _dvar2,
+                            dvar3 = _dvar3,
+                            dvar4 = _dvar4,
+                            dvar5 = _dvar5,
+                            dvar15 = _estacionId,
+                            dvar8 = _opcionMenu,
+                            dvar17 = _dvar17,
+                            dvar16 = _dvar16,
                             Huella = Huella
                         };
 
-                        var analizaHuellaForm = new DPFP_SMA.Forms.Comun.VerificationForm(visual_48);
-                        Guid accesoIdRecibido = Guid.Empty;
-                        analizaHuellaForm.StartPosition = FormStartPosition.CenterParent;
-                        analizaHuellaForm.AccesoObtenido += (accesoId) => {
-                            accesoIdRecibido = accesoId;
-                        };
-                        analizaHuellaForm.ShowDialog();
-                        if (!accesoIdRecibido.Equals(Guid.Empty)) {
-                            analizaHuellaForm.Close();
-                            _Visual.dvar20 = accesoIdRecibido;
-                            AccesoObtenido?.Invoke(accesoIdRecibido);
+                        VerificationForm analizaHuellaForm;
+                        try {
+                            analizaHuellaForm = new DPFP_SMA.Forms.Comun.VerificationForm(visual_48);
+                            Guid accesoIdRecibido = Guid.Empty;
+                            analizaHuellaForm.StartPosition = FormStartPosition.CenterParent;
+                            analizaHuellaForm.AccesoObtenido += (accesoId) => {
+                                accesoIdRecibido = accesoId;
+                            };
+                            analizaHuellaForm.ShowDialog();
+                            if (!accesoIdRecibido.Equals(Guid.Empty)) {
+                                analizaHuellaForm.Close();
+                                AccesoObtenido?.Invoke(accesoIdRecibido);
+                            }
+                        } catch (Exception ex) {
+                            var errorReal = ex;
+                            
+                            while (errorReal.InnerException != null) {
+                                errorReal = errorReal.InnerException;
+                            }
+
+                            SivevLogger.Error($"Error al crear VerificationForm: {ex.Message}");
+                            Mostrar.Mensaje("Error de lector biométrico", $"{errorReal.GetType().Name}\n\n{errorReal.Message}");
+                            return;
                         }
-                        */
+                        //*/
                     }
                 } else {
                     txbCredencial.Text = string.Empty;
@@ -224,7 +266,7 @@ namespace FrmComun.Login {
 
                     if (mensaje != 0) {
                         try {
-                            var error = await repo.PrintIfMsgAsync(connApp, "Error en SpAppCredencialExisteHuella", mensaje);
+                            var error = await repo.MensajeIdSQL(connApp, "Error en SpAppCredencialExisteHuella", mensaje);
                             msm = error.Mensaje;
                             var bitacora = Bitacora.ErroresSQL(estacionId: _estacionId, centro: _centro, opcionMenuId: _opcionMenu,  descripcion: $"Credencial: {credencial}, {error.Mensaje}", codigoSql: mensaje);
                             await repo.SpSpAppBitacoraErroresSetAsync2026(connApp, bitacora, ct);
@@ -269,7 +311,7 @@ namespace FrmComun.Login {
                     _AccesoSql = rinicial.AccesoId;
 
                     if (_mensaje != 0) {
-                        var error = await repo.PrintIfMsgAsync(connApp, $"SpAppCredencialExisteHuella", _mensaje);
+                        var error = await repo.MensajeIdSQL(connApp, $"SpAppCredencialExisteHuella", _mensaje);
                         var bitacora = Bitacora.ErroresSQL(estacionId: _estacionId, centro: _centro, opcionMenuId: _opcionMenu,  descripcion: $"Credencial: {credencial}, {error.Mensaje}", codigoSql: _mensaje);
                         await repo.SpSpAppBitacoraErroresSetAsync2026(connApp, bitacora, ct);
                         Mostrar.Mensaje($"Credencial: {credencial}", $"{error.Mensaje}");
