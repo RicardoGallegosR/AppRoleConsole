@@ -101,7 +101,7 @@ namespace SQLSIVEV.Domain.Models {
         public FotocivicasDto? Fotocivicas { get; set; }
 
         public List<EconomicaDto> Economicas { get; set; } = new();
-        public List<object> Sanciones { get; set; } = new();
+        public List<SancionDto> Sanciones { get; set; } = new();
         public List<short> Tenencias { get; set; } = new();
     }
     public class FotocivicasDto {
@@ -112,6 +112,12 @@ namespace SQLSIVEV.Domain.Models {
         public bool? DebeEnLinea { get; set; } 
     }
     public class EconomicaDto {
+        public string? Folio { get; set; }
+        public DateTime Fecha { get; set; }
+        public string? Status { get; set; }
+    }
+
+    public class SancionDto {
         public string? Folio { get; set; }
         public DateTime Fecha { get; set; }
         public string? Status { get; set; }
@@ -249,6 +255,25 @@ namespace SQLSIVEV.Domain.Models {
         // Campos de captura de la UI.
         // No vienen del GET actual.
         public string ValorReferencia { get; set; }  = string.Empty;
+        public DateTime? Fecha { get; set; }
+        public bool? NoPresenta { get; set; }
+    }
+    #endregion
+
+
+    #region Documentos Adicionales para el scaneo
+    public sealed class DocumentoAdicionalSetDto {
+        public Guid DocumentoId { get; init; }
+        public int TipoDocumentoId { get; init; }
+        public string TituloFolioDocumento { get; init; } = string.Empty;
+        public string Referencia { get; init; } = string.Empty;
+        public int TipoAdeudoId { get; init; }
+        public Guid AdeudoId { get; init; }
+        public bool? RequiereImagen { get; init; }
+
+        // Campos de captura de la UI.
+        // No vienen del GET actual.
+        public string ValorReferencia { get; set; } = string.Empty;
         public DateTime? Fecha { get; set; }
         public bool? NoPresenta { get; set; }
     }

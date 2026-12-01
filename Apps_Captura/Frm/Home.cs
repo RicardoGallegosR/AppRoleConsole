@@ -1,10 +1,13 @@
 ﻿using Apps_Captura.Views;
+using DocumentFormat.OpenXml.EMMA;
 using FrmComun.CapturaCentralizada;
 using FrmComun.Login;
 using FrmComun.Utils;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
 using SQLSIVEV.Comun;
+using SQLSIVEV.Comun.Configuracion;
 using SQLSIVEV.Infrastructure.Config.Estaciones;
 using SQLSIVEV.Infrastructure.Services;
 using SQLSIVEV.Infrastructure.Sql;
@@ -16,15 +19,13 @@ using System.ComponentModel;
 using System.Data;
 using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Windows.Media;
 using static SQLSIVEV.Infrastructure.Config.AppConfig;
-using Microsoft.Extensions.Configuration;
-using SQLSIVEV.Comun.Configuracion;
-using System.IO;
 
 
 namespace Apps_Captura.Frm {
@@ -84,13 +85,13 @@ namespace Apps_Captura.Frm {
                 InitialCatalog =  _capturaRegistroWindows.dvar2,
 
                 // Autenticación SQL
-                /*
+                //*
                 UserID = _capturaRegistroWindows.dvar3,
                 Password = _capturaRegistroWindows.dvar4,
                 IntegratedSecurity = false,
                 //*/
                 // Autenticación de Windows
-                IntegratedSecurity = true,
+                //IntegratedSecurity = true,
 
 
                 // TLS
@@ -146,7 +147,9 @@ namespace Apps_Captura.Frm {
                 FallbackIp = section["FallbackIp"] ?? string.Empty,
                 Path = section["Path"] ?? string.Empty,
                 Accept = section["Accept"] ?? "application/json",
-                ApiKey = section["ApiKey"] ?? string.Empty
+                ApiKey = section["ApiKey"] ?? string.Empty,
+                VersionApp = $"v{Application.ProductVersion}",
+                Dominio = Environment.UserDomainName
             };
             #endregion
 

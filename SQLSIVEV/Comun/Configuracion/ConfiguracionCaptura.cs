@@ -16,7 +16,13 @@ namespace SQLSIVEV.Comun.Configuracion {
 
         public string Accept { get; set; } = "application/json";
         [JsonPropertyName("x-api-key")]
+
+
+
+
         public string ApiKey { get; set; } = string.Empty;
+        public string VersionApp { get; set; } = string.Empty;
+        public string Dominio { get; set; } = string.Empty;
     }
 
     public class ConfiguracionCaptura {

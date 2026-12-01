@@ -228,10 +228,10 @@ namespace FrmComun.CapturaCentralizada {
             // tpTC
             // 
             tpTC.Controls.Add(tlpFila2);
-            tpTC.Location = new Point(4, 24);
+            tpTC.Location = new Point(4, 34);
             tpTC.Name = "tpTC";
             tpTC.Padding = new Padding(3);
-            tpTC.Size = new Size(192, 72);
+            tpTC.Size = new Size(1001, 568);
             tpTC.TabIndex = 0;
             tpTC.Text = "Tarjeta de Circulación";
             tpTC.UseVisualStyleBackColor = true;
@@ -248,7 +248,7 @@ namespace FrmComun.CapturaCentralizada {
             tlpFila2.RowCount = 2;
             tlpFila2.RowStyles.Add(new RowStyle(SizeType.Percent, 25F));
             tlpFila2.RowStyles.Add(new RowStyle(SizeType.Percent, 75F));
-            tlpFila2.Size = new Size(186, 66);
+            tlpFila2.Size = new Size(995, 562);
             tlpFila2.TabIndex = 0;
             // 
             // gbSeleccionVehicular
@@ -262,7 +262,7 @@ namespace FrmComun.CapturaCentralizada {
             gbSeleccionVehicular.Margin = new Padding(5);
             gbSeleccionVehicular.Name = "gbSeleccionVehicular";
             gbSeleccionVehicular.Padding = new Padding(10);
-            gbSeleccionVehicular.Size = new Size(176, 6);
+            gbSeleccionVehicular.Size = new Size(985, 130);
             gbSeleccionVehicular.TabIndex = 0;
             gbSeleccionVehicular.TabStop = false;
             gbSeleccionVehicular.Text = "SELECCION DE VEHICULO";
@@ -273,7 +273,7 @@ namespace FrmComun.CapturaCentralizada {
             ucSeleccionVehiculo1.Dock = DockStyle.Top;
             ucSeleccionVehiculo1.Location = new Point(10, 30);
             ucSeleccionVehiculo1.Name = "ucSeleccionVehiculo1";
-            ucSeleccionVehiculo1.Size = new Size(156, 191);
+            ucSeleccionVehiculo1.Size = new Size(965, 191);
             ucSeleccionVehiculo1.TabIndex = 0;
             // 
             // gbTarjetaCirculacion
@@ -283,11 +283,11 @@ namespace FrmComun.CapturaCentralizada {
             gbTarjetaCirculacion.Dock = DockStyle.Fill;
             gbTarjetaCirculacion.Font = new Font("Segoe UI", 11.25F, FontStyle.Bold | FontStyle.Italic);
             gbTarjetaCirculacion.ForeColor = Color.Crimson;
-            gbTarjetaCirculacion.Location = new Point(5, 21);
+            gbTarjetaCirculacion.Location = new Point(5, 145);
             gbTarjetaCirculacion.Margin = new Padding(5);
             gbTarjetaCirculacion.Name = "gbTarjetaCirculacion";
             gbTarjetaCirculacion.Padding = new Padding(10);
-            gbTarjetaCirculacion.Size = new Size(176, 40);
+            gbTarjetaCirculacion.Size = new Size(985, 412);
             gbTarjetaCirculacion.TabIndex = 0;
             gbTarjetaCirculacion.TabStop = false;
             gbTarjetaCirculacion.Text = "TARJETA DE CIRCULACIÓN";
@@ -297,16 +297,16 @@ namespace FrmComun.CapturaCentralizada {
             ucTarjetaCirculacion1.Dock = DockStyle.Fill;
             ucTarjetaCirculacion1.Location = new Point(10, 30);
             ucTarjetaCirculacion1.Name = "ucTarjetaCirculacion1";
-            ucTarjetaCirculacion1.Size = new Size(156, 0);
+            ucTarjetaCirculacion1.Size = new Size(965, 372);
             ucTarjetaCirculacion1.TabIndex = 0;
             // 
             // tpDocumentosAdicionales
             // 
             tpDocumentosAdicionales.Controls.Add(tlpFila3);
-            tpDocumentosAdicionales.Location = new Point(4, 34);
+            tpDocumentosAdicionales.Location = new Point(4, 24);
             tpDocumentosAdicionales.Name = "tpDocumentosAdicionales";
             tpDocumentosAdicionales.Padding = new Padding(3);
-            tpDocumentosAdicionales.Size = new Size(1001, 568);
+            tpDocumentosAdicionales.Size = new Size(192, 72);
             tpDocumentosAdicionales.TabIndex = 0;
             tpDocumentosAdicionales.Text = "Documentos Adicionales";
             tpDocumentosAdicionales.UseVisualStyleBackColor = true;
@@ -323,7 +323,7 @@ namespace FrmComun.CapturaCentralizada {
             tlpFila3.Name = "tlpFila3";
             tlpFila3.RowCount = 1;
             tlpFila3.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            tlpFila3.Size = new Size(995, 562);
+            tlpFila3.Size = new Size(186, 66);
             tlpFila3.TabIndex = 0;
             // 
             // gbEscaneoDocumentos
@@ -333,11 +333,11 @@ namespace FrmComun.CapturaCentralizada {
             gbEscaneoDocumentos.Dock = DockStyle.Fill;
             gbEscaneoDocumentos.Font = new Font("Segoe UI", 11.25F, FontStyle.Bold | FontStyle.Italic);
             gbEscaneoDocumentos.ForeColor = Color.Crimson;
-            gbEscaneoDocumentos.Location = new Point(452, 5);
+            gbEscaneoDocumentos.Location = new Point(88, 5);
             gbEscaneoDocumentos.Margin = new Padding(5);
             gbEscaneoDocumentos.Name = "gbEscaneoDocumentos";
             gbEscaneoDocumentos.Padding = new Padding(10);
-            gbEscaneoDocumentos.Size = new Size(538, 552);
+            gbEscaneoDocumentos.Size = new Size(93, 56);
             gbEscaneoDocumentos.TabIndex = 0;
             gbEscaneoDocumentos.TabStop = false;
             gbEscaneoDocumentos.Text = "ESCANEO DE DOCUMENTOS";
@@ -349,7 +349,7 @@ namespace FrmComun.CapturaCentralizada {
             ucEscaneoDocumentos1.Margin = new Padding(4);
             ucEscaneoDocumentos1.Name = "ucEscaneoDocumentos1";
             ucEscaneoDocumentos1.RutaBase = "";
-            ucEscaneoDocumentos1.Size = new Size(518, 512);
+            ucEscaneoDocumentos1.Size = new Size(73, 16);
             ucEscaneoDocumentos1.TabIndex = 0;
             ucEscaneoDocumentos1.VerificacionId = null;
             // 
@@ -364,7 +364,7 @@ namespace FrmComun.CapturaCentralizada {
             gbDocumentosAdicionales.Margin = new Padding(5);
             gbDocumentosAdicionales.Name = "gbDocumentosAdicionales";
             gbDocumentosAdicionales.Padding = new Padding(10);
-            gbDocumentosAdicionales.Size = new Size(437, 552);
+            gbDocumentosAdicionales.Size = new Size(73, 56);
             gbDocumentosAdicionales.TabIndex = 0;
             gbDocumentosAdicionales.TabStop = false;
             gbDocumentosAdicionales.Text = "DOCUMENTOS ADICIONALES (EXPEDIENTE)";
@@ -374,7 +374,7 @@ namespace FrmComun.CapturaCentralizada {
             ucDocumentosAdicionales1.Dock = DockStyle.Fill;
             ucDocumentosAdicionales1.Location = new Point(10, 30);
             ucDocumentosAdicionales1.Name = "ucDocumentosAdicionales1";
-            ucDocumentosAdicionales1.Size = new Size(417, 512);
+            ucDocumentosAdicionales1.Size = new Size(53, 16);
             ucDocumentosAdicionales1.TabIndex = 0;
             // 
             // pnlHeader
@@ -422,7 +422,7 @@ namespace FrmComun.CapturaCentralizada {
             // lblPlaca
             // 
             lblPlaca.Dock = DockStyle.Fill;
-            lblPlaca.Font = new Font("Segoe UI", 36F);
+            lblPlaca.Font = new Font("Segoe UI", 24F);
             lblPlaca.ForeColor = Color.Crimson;
             lblPlaca.Location = new Point(3, 0);
             lblPlaca.Name = "lblPlaca";
@@ -437,11 +437,11 @@ namespace FrmComun.CapturaCentralizada {
             txtPlaca.BorderStyle = BorderStyle.FixedSingle;
             txtPlaca.CharacterCasing = CharacterCasing.Upper;
             txtPlaca.Dock = DockStyle.Fill;
-            txtPlaca.Font = new Font("Segoe UI", 28F);
+            txtPlaca.Font = new Font("Segoe UI", 24F);
             txtPlaca.Location = new Point(198, 16);
             txtPlaca.Margin = new Padding(0, 16, 0, 16);
             txtPlaca.Name = "txtPlaca";
-            txtPlaca.Size = new Size(199, 57);
+            txtPlaca.Size = new Size(199, 50);
             txtPlaca.TabIndex = 1;
             txtPlaca.KeyDown += txtPlaca_KeyDown;
             // 
@@ -478,7 +478,7 @@ namespace FrmComun.CapturaCentralizada {
             // lblLinea
             // 
             lblLinea.Dock = DockStyle.Fill;
-            lblLinea.Font = new Font("Segoe UI", 28F);
+            lblLinea.Font = new Font("Segoe UI", 24F);
             lblLinea.ForeColor = Color.Crimson;
             lblLinea.Location = new Point(0, 0);
             lblLinea.Margin = new Padding(0, 0, 10, 0);

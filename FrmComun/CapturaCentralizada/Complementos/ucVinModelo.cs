@@ -119,7 +119,7 @@ namespace FrmComun.CapturaCentralizada.Complementos {
 
 
 
-            //*
+            /*
             // Bloquea Ctrl+C, Ctrl+V, Ctrl+X, Shift+Insert, etc.
             txtVin.ShortcutsEnabled = false;
             txtVinConfirmar.ShortcutsEnabled = false;
@@ -198,8 +198,7 @@ namespace FrmComun.CapturaCentralizada.Complementos {
             return longitud >= 7 && longitud <= 17;
         }
         private void txtVinConfirmar_TextChanged(object sender, EventArgs e) {
-            bool vinCorrecto =  EsLongitudVinValida(
-                txtVin.TextLength) &&
+            bool vinCorrecto =  EsLongitudVinValida(txtVin.TextLength) &&
                 txtVinConfirmar.TextLength == txtVin.TextLength &&
                 string.Equals(txtVin.Text, txtVinConfirmar.Text,  StringComparison.OrdinalIgnoreCase
             );

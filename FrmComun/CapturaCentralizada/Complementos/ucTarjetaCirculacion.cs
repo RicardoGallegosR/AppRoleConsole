@@ -15,8 +15,9 @@ namespace FrmComun.CapturaCentralizada.Complementos {
         public string ApellidoMaterno => txtApellidoMaterno.Text.Trim();
         public bool EsPersonaFisica => cbTipoPersona.Checked;
         public bool TarjetaCirculacionElectronica => cbTCElectronica.Checked;
-
+        public string FacturaFolio => txtFacturaFolio.Text.Trim();
         public DateTime FechaTC => dtpFTC.Value;
+        public DateTime FechaFactura => dtpFFactura.Value;
         public int Modelo => (int)nudModelo.Value;
         public string FolioTarjetaCirculacion => txtFolioTC.Text.Trim();
 
@@ -46,6 +47,13 @@ namespace FrmComun.CapturaCentralizada.Complementos {
             dtpFTC.Value = DateTime.Today;
 
 
+            dtpFFactura.Format = DateTimePickerFormat.Custom;
+            dtpFFactura.CustomFormat = "yyyy/MM/dd";
+            dtpFFactura.MinDate = new DateTime(1900, 1, 1);
+            dtpFFactura.MaxDate = DateTime.Today;
+            dtpFFactura.Value = DateTime.Today;
+
+
             txtNombre.CharacterCasing = CharacterCasing.Upper;
 
 
@@ -54,6 +62,8 @@ namespace FrmComun.CapturaCentralizada.Complementos {
 
             txtClaveVehicular.TextChanged += (s, ev) => Expresiones.SanitizeByRegex(txtClaveVehicular, @"[^0-9]");
             txtConfirmarClaveVehicular.TextChanged += (s, ev) => Expresiones.SanitizeByRegex(txtConfirmarClaveVehicular, @"[^0-9]");
+            
+            txtFacturaFolio.TextChanged += (s, ev) => Expresiones.SanitizeByRegex(txtFacturaFolio, @"[^A-Z0-9]");
 
             txtNombre.TextChanged += txtNombre_TextChanged;
             txtFolioTC.TextChanged += (s, ev) => Expresiones.SanitizeByRegex(txtFolioTC, @"[^0-9]");
@@ -100,7 +110,7 @@ namespace FrmComun.CapturaCentralizada.Complementos {
             txtClaveVehicular.MaxLength = LongitudClaveVehicular;
             txtConfirmarClaveVehicular.MaxLength = LongitudClaveVehicular;
 
-            //*
+            /*
             // Bloquea Ctrl+C, Ctrl+V, Ctrl+X, Shift+Insert, etc.
             txtClaveVehicular.ShortcutsEnabled = false;
             txtConfirmarClaveVehicular.ShortcutsEnabled = false;
@@ -215,12 +225,14 @@ namespace FrmComun.CapturaCentralizada.Complementos {
                 return;
             cbMarcas.SelectedValue = marcaId;
         }
+
+        //*
         public void SeleccionarSubMarca(int submarcaId) {
             if (cbSubmarcas.DataSource is null)
                 return;
             cbSubmarcas.SelectedValue = submarcaId;
         }
-
+        //*/
 
         private void cbSubmarcas_KeyDown(object? sender, KeyEventArgs e) {
             if (e.KeyCode != Keys.Enter)
