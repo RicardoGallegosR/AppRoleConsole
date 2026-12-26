@@ -57,6 +57,11 @@ namespace FrmComun.CapturaCentralizada.Complementos {
         public int _EstacionIp;
         public ConsultaFotocivicasDto? consultaFotocivicas;
         public CitasDto? consultaCitas;
+        public event Func<Task<bool>>? AntesDeEscanearAsync;
+        private bool _documentosRegistrados;
+
+
+
         public ucEscaneoDocumentos() {
             InitializeComponent();
 
@@ -101,6 +106,13 @@ namespace FrmComun.CapturaCentralizada.Complementos {
                 bGuardar: false
             );
         }
+
+        public void BloqueoPorDocumentosAdicionales(bool flag = false) {
+            ibActualizar.Enabled = flag;
+            cbScanners.Enabled = flag;
+            //ibEscanear.Enabled = flag;
+        }
+
 
         private void pbDocumento_MouseWheel(object? sender, MouseEventArgs e) {
             if ((ModifierKeys & Keys.Control) != Keys.Control)
@@ -358,17 +370,29 @@ namespace FrmComun.CapturaCentralizada.Complementos {
         #endregion
 
         #region Escanear
-        private async void ibEscanear_Click(object sender, EventArgs e) {
-            
+        private async void ibEscanear_Click(object sender, EventArgs e) {            
             await EscanearDocumentoAsync();
+        }
+
+        public void ReiniciarValidacionDocumentos() {
+            _documentosRegistrados = false;
         }
 
         private async Task EscanearDocumentoAsync() {
             if (string.IsNullOrWhiteSpace(ScannerId)) {
                 Mostrar.Mensaje("Escáner", "Debe seleccionar un escáner.");
-                SivevLogger.Error("El usuario no selecciono ningun escaner", SivevOrigen.Scanner);
+                SivevLogger.Error("El usuario no seleccionó ningún escáner", SivevOrigen.Scanner);
                 return;
             }
+
+            // Validar y registrar los documentos antes del primer escaneo.
+            if (!_documentosRegistrados && AntesDeEscanearAsync is not null) {
+                bool autorizado = await AntesDeEscanearAsync.Invoke();
+                if (!autorizado)
+                    return;
+                _documentosRegistrados = true;
+            }
+
             try {
                 lblEstadoScanner.Text = "Escaneando...";
                 userControlBotones(

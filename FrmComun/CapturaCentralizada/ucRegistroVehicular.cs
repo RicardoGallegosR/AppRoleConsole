@@ -5,6 +5,7 @@ using FontAwesome.Sharp;
 //using DPFP_SMA.Utils;
 using FrmComun.CapturaCentralizada.Complementos;
 using FrmComun.Utils;
+using Microsoft.Data.SqlClient;
 using SQLSIVEV.Comun.Configuracion;
 using SQLSIVEV.Comun.Servicios;
 using SQLSIVEV.Domain.Models;
@@ -47,6 +48,11 @@ namespace FrmComun.CapturaCentralizada {
         private CitasDto? _datosCitas;
         private int _estacionIp;
         private SivevDbSession? _sesionCaptura;
+        private bool _documentosRegistrados;
+
+        private short _ucVM_Modelo;
+        private int _ucVM_Marca;
+
 
 
         private void UcAccesoConsulta_FotocivicasConsultadas(object? sender, ConsultaFotocivicasDto datos) {
@@ -101,7 +107,7 @@ namespace FrmComun.CapturaCentralizada {
             ucTarjetaCirculacion1.Editar += btnEditarTarjetaCirculacion_Click;
             ucTarjetaCirculacion1.Guardar += btnGuardarTarjetaCirculacion_Click;
             ucEscaneoDocumentos1.GuardarClick += ucEscaneoDocumentos1_GuardarClick;
-
+            ucEscaneoDocumentos1.AntesDeEscanearAsync += RegistrarDocumentosAdicionalesAsync;
 
 
             ucAccesoConsulta1.Configurar(_verificentroApiConfig, _CentroDomain);
@@ -116,7 +122,7 @@ namespace FrmComun.CapturaCentralizada {
             };
 
 
-
+            ucEscaneoDocumentos1.ReiniciarValidacionDocumentos();
 
         }
         private void RecibirFisicoMecanica(FisicoMecanicaDto datosFM) {
@@ -234,9 +240,11 @@ namespace FrmComun.CapturaCentralizada {
                 Mostrar.Mensaje("Adevertencia", "Debe ingresar un modelo válido.");
                 return;
             }
+            ucTarjetaCirculacion1.bloqueoMarcaModelo();
             //*
-            await _catalogos.CargarSubmarcasAsync(marcaId.Value, modelo);
+            await _catalogos.CargarSubmarcasAsync(_ucVM_Marca, _ucVM_Modelo);
             ucTarjetaCirculacion1.CargarSubmarcas(_catalogos.Submarcas);
+
             //*/
         }
         #endregion
@@ -479,7 +487,7 @@ namespace FrmComun.CapturaCentralizada {
                     );
 
                 if (r.MensajeId != 0) {
-                    var error = await repo.PrintIfMsgAsync(connApp, $"Error en SpAppCapturaDocumentosAdicionalesGet {r.MensajeId}", r.MensajeId);
+                    var error = await repo.MensajeIdSQL(connApp, $"Error en SpAppCapturaDocumentosAdicionalesGet {r.MensajeId}", r.MensajeId);
                     Mostrar.Mensaje("Error", $"Al obtener el listado de documentos adicionales\n{error.Mensaje}");
                     return;
                 }
@@ -488,12 +496,13 @@ namespace FrmComun.CapturaCentralizada {
                         documento.Fecha = ucTarjetaCirculacion1.FechaTC;
                         documento.ValorReferencia = ucTarjetaCirculacion1.FolioTarjetaCirculacion;
                     } else {
-                        documento.Fecha = DateTime.Today;
+                        documento.Fecha = new DateTime(1900, 1, 1);
                         documento.ValorReferencia = string.Empty;
                     }
                 }
 
                 ucDocumentosAdicionales1.CargarDocumentos(r.Data);
+                ucEscaneoDocumentos1.BloqueoPorDocumentosAdicionales();
             } catch (Exception ex) {
                 Mostrar.Mensaje("Error obtener el listado de documentos adicionales", ex.Message);
                 SivevLogger.Error($"SpAppCapturaDocumentosAdicionalesGet: {ex}", SivevOrigen.Captura);
@@ -508,6 +517,26 @@ namespace FrmComun.CapturaCentralizada {
                     Mostrar.Mensaje("Error", "Primero debe iniciar la verificación.");
                     return;
                 }
+                string vin = ucVinModelo1.Vin ?? string.Empty;
+
+                if (vin.Length == 17 && !ValidarVIN(vin, out _)) {
+                    bool continuar = Mostrar.Pregunta(
+                        titulo: "Advertencia de captura de VIN",
+                        pregunta: $"El VIN capturado: {vin} no supera la validación del dígito verificador.\n\n" +
+                                  "Es posible que exista un error de captura. Compruebe que los caracteres coincidan con el VIN del vehículo.\n\n" +
+                                  "¿Desea continuar con la captura o editar el VIN?",
+                        textoAceptar: "Continuar captura",
+                        textoNegativo: "Editar VIN"
+                    );
+
+                    if (!continuar) {
+                        ucVinModelo1.EditarVinInvalido();
+                        return;
+                    }
+                }
+
+
+
                 ucVinModelo1.HabilitarModulo(false);
                 var repo = new SivevRepository();
                 var connApp = _sesionCaptura?.Connection ?? throw new InvalidOperationException("No existe una sesión SQL activa.");
@@ -524,7 +553,7 @@ namespace FrmComun.CapturaCentralizada {
                 if (r.MensajeId != 0) {
                     var error = await repo.MensajeIdSQL(connApp,  $"CapturaVinModeloSet {r.MensajeId}", r.MensajeId);
                     if (r.MensajeId == 50367) {
-                        Mostrar.Mensaje("Advertencia", $"Mensaje {r.MensajeId}: {error.Mensaje}\nMande ticket de soporte para la estructura del VIN:{ucVinModelo1.Vin} a ALDO MORENO ♥");
+                        Mostrar.Mensaje("Advertencia", $"Mensaje {r.MensajeId}: {error.Mensaje}\nMande ticket de soporte para la estructura del VIN:{ucVinModelo1.Vin} 💀");
                         SivevLogger.Warning ($"Advertencia al capturar VIN, {error.Mensaje}", SivevOrigen.Captura);
                         ucAccesoConsulta1_CapturaCancelada();
                         return;
@@ -537,7 +566,14 @@ namespace FrmComun.CapturaCentralizada {
                     Mostrar.Mensaje("VIN", "No se obtuvo un modelo válido.");
                     return;
                 }
-                ucVinModelo1.EstablecerModelo(r.Modelo);
+                
+                _ucVM_Modelo = r.Modelo;
+                _ucVM_Marca = r.MarcaId;
+                
+                ucTarjetaCirculacion1.EstablecerModelo(_ucVM_Modelo);
+                ucTarjetaCirculacion1.SeleccionarMarca(_ucVM_Marca);
+                await _catalogos.CargarSubmarcasAsync(_ucVM_Marca, _ucVM_Modelo);
+
                 ucSeleccionVehiculo_ConsultarVin();
                 MostrarTabTC();
 
@@ -605,7 +641,14 @@ namespace FrmComun.CapturaCentralizada {
 
                         ucTarjetaCirculacion1.EnfocarNombre();
                         ucTarjetaCirculacion1.EstablecerModoEdicion(true);
-                        ucTarjetaCirculacion1.EstablecerModelo (ucVinModelo1.Modelo);
+
+                        ucTarjetaCirculacion1.EstablecerModelo (_ucVM_Modelo);
+                        ucTarjetaCirculacion1.SeleccionarMarca(_ucVM_Marca);
+                        await _catalogos.CargarSubmarcasAsync(_ucVM_Marca, _ucVM_Modelo);
+                        
+                        ucTarjetaCirculacion1.CargarSubmarcas(_catalogos.Submarcas);
+                        //ucTarjetaCirculacion1.bloqueoMarcaModelo();
+
                         return;
                     }
                 }
@@ -639,22 +682,14 @@ namespace FrmComun.CapturaCentralizada {
             byte combustibleId = vehiculo.CombustibleId;
 
 
-            /*=======================================================================================================
-            Mostrar.Mensaje("DataSet", $"vin: {vin}\nMarcaId: {marcaId}\n" +
-                $"Submarca: {submarcaId}\n" +
-                $"Modelo: {modelo}\n" +
-                $"Combustible: {combustibleId}");
-            //*/ //==================================================================================================
-
-
-
             ucTarjetaCirculacion1.EstablecerModelo(modelo);
             ucTarjetaCirculacion1.SeleccionarMarca(marcaId);
-            
-            
+            ucTarjetaCirculacion1.bloqueoMarcaModelo();
+
             await _catalogos.CargarSubmarcasAsync(marcaId, modelo);
             ucTarjetaCirculacion1.CargarSubmarcas(_catalogos.Submarcas);
-            ucTarjetaCirculacion1.SeleccionarSubMarca(submarcaId);
+
+           ucTarjetaCirculacion1.SeleccionarSubMarca(submarcaId);
 
 
 
@@ -669,15 +704,26 @@ namespace FrmComun.CapturaCentralizada {
             
             ucTarjetaCirculacion1.CargarTarjetaForlio(vehiculo.TarjetaFolio);
             ucTarjetaCirculacion1.CargarFechaTC(vehiculo.TarjetaFecha.Value);
+            if (combustibleId == 0 && string.Equals(vehiculo.TarjetaFolio?.Trim(), "DESCONOCIDO", StringComparison.OrdinalIgnoreCase)) {
+                combustibleId = 1;
+            }
             ucTarjetaCirculacion1.LimitarCombustiblesTubosDeEscape(ucAccesoConsulta1.byMotivoAccesoId, combustibleId);
+            //Mostrar.Mensaje("Verificación anterior", $"Se cargaron los datos de la verificación anterior.\n\nMarca: {vehiculo.Marca}\nSubmarca: {vehiculo.SubMarca}\nModelo: {vehiculo.Modelo}\nCombustible: {vehiculo.Combustible}\nNombre: {vehiculo.Nombre} {vehiculo.ApelPaterno} {vehiculo.ApelMaterno}\nFolio TC: {vehiculo.TarjetaFolio}\nFecha TC: {vehiculo.TarjetaFecha?.ToString("dd/MM/yyyy") ?? "DESCONOCIDO"}");
             //ucTarjetaCirculacion1.SeleccionarCombustible(combustibleId);
         }
         #endregion
         #region Editar Tarjeta de Circulacion 
-        private void btnEditarTarjetaCirculacion_Click(object? sender, EventArgs e) {
+        private async void btnEditarTarjetaCirculacion_Click(object? sender, EventArgs e) {
             ucTarjetaCirculacion1.EstablecerModoEdicion(true);
             ucTarjetaCirculacion1.EnfocarNombre();
-            ucTarjetaCirculacion1.EstablecerModelo(ucVinModelo1.Modelo);
+            /*
+            ucTarjetaCirculacion1.EstablecerModelo(_ucVM_Modelo);
+            ucTarjetaCirculacion1.SeleccionarMarca(_ucVM_Marca);
+
+            await _catalogos.CargarSubmarcasAsync(_ucVM_Marca, _ucVM_Modelo);
+            ucTarjetaCirculacion1.CargarSubmarcas(_catalogos.Submarcas);
+            ucTarjetaCirculacion1.bloqueoMarcaModelo();
+            */
 
             ucTarjetaCirculacion1.LimitarCombustiblesTubosDeEscape(ucAccesoConsulta1.byMotivoAccesoId);
         }
@@ -701,6 +747,7 @@ namespace FrmComun.CapturaCentralizada {
                     Mostrar.Mensaje("Advertencia", "Debe seleccionar un combustible.");
                     SivevLogger.Warning("No seleccionaron el combustible.", SivevOrigen.Captura);
                     btnEditarTarjetaCirculacion_Click(sender, e);
+                    ucTarjetaCirculacion1.EnfocarCombustible();
                     return;
 
                 }
@@ -708,6 +755,43 @@ namespace FrmComun.CapturaCentralizada {
                     Mostrar.Mensaje("Advertencia", "Debe capturar la clave vehicular");
                     SivevLogger.Warning("No registraron la clave vehicular", SivevOrigen.Captura);
                     btnEditarTarjetaCirculacion_Click(sender, e);
+                    ucTarjetaCirculacion1.EnfocarClaveVehicular();  
+                    return;
+                }
+                if (ucTarjetaCirculacion1.Nombre is null || ucTarjetaCirculacion1.Nombre.Equals("DESCONOCIDO")) {
+                    Mostrar.Mensaje("Advertencia", "Debe capturar el nombre");
+                    SivevLogger.Warning("No registraron el nombre", SivevOrigen.Captura);
+                    btnEditarTarjetaCirculacion_Click(sender, e);
+                    ucTarjetaCirculacion1.EnfocarNombre();
+                    return;
+                }
+                if ((ucTarjetaCirculacion1.ApellidoPaterno is null || ucTarjetaCirculacion1.ApellidoPaterno.Equals("DESCONOCIDO")) && ucTarjetaCirculacion1.EsPersonaFisica) {
+                    Mostrar.Mensaje("Advertencia", "Debe capturar el apellido paterno");
+                    SivevLogger.Warning("No registraron el apellido paterno", SivevOrigen.Captura);
+                    btnEditarTarjetaCirculacion_Click(sender, e);
+                    ucTarjetaCirculacion1.EnfocarApellidoPaterno();
+                    return;
+                }
+
+                if ((ucTarjetaCirculacion1.ApellidoMaterno is null || ucTarjetaCirculacion1.ApellidoMaterno.Equals("DESCONOCIDO")) && ucTarjetaCirculacion1.EsPersonaFisica) {
+                    Mostrar.Mensaje("Advertencia", "Debe capturar el apellido materno");
+                    SivevLogger.Warning("No registraron el apellido materno", SivevOrigen.Captura);
+                    btnEditarTarjetaCirculacion_Click(sender, e);
+                    ucTarjetaCirculacion1.EnfocarApellidoMaterno();
+                    return;
+                }
+                if (ucTarjetaCirculacion1.FechaTC.Date == new DateTime(1900, 1, 1)) {
+                    Mostrar.Mensaje("Advertencia", "Debe capturar la fecha de la tarjeta de circulación");
+                    SivevLogger.Warning("No registraron la fecha de la tarjeta de circulación", SivevOrigen.Captura);
+                    btnEditarTarjetaCirculacion_Click(sender, e);
+                    ucTarjetaCirculacion1.EnfocarFechaTC();
+                    return;
+                }
+                if (ucTarjetaCirculacion1.FolioTarjetaCirculacion is null || ucTarjetaCirculacion1.FolioTarjetaCirculacion.Equals("DESCONOCIDO") || ucTarjetaCirculacion1.FolioTarjetaCirculacion.Equals("")) {
+                    Mostrar.Mensaje("Advertencia", "Debe capturar el folio de la tarjeta de circulación");
+                    SivevLogger.Warning("No registraron el folio de la tarjeta de circulación", SivevOrigen.Captura);
+                    btnEditarTarjetaCirculacion_Click(sender, e);
+                    ucTarjetaCirculacion1.EnfocarFolioTC();
                     return;
                 }
 
@@ -739,8 +823,6 @@ namespace FrmComun.CapturaCentralizada {
                         apelMaterno: apellidoMaterno,
                         tarjetaFolio: ucTarjetaCirculacion1.FolioTarjetaCirculacion,
                         tarjetaFecha: ucTarjetaCirculacion1.FechaTC,
-                        FacturaFolio: ucTarjetaCirculacion1.FacturaFolio,
-                        FacturaFecha: ucTarjetaCirculacion1.FechaFactura,
                         tubosEscape:  ucTarjetaCirculacion1.TubosEscape,
                         imagenFactura: new byte[] { 0x00, 0x00, 0x00 },
                         imagenTarjetaCirculacion: new byte[] { 0x00, 0x00, 0x00 },
@@ -784,6 +866,8 @@ namespace FrmComun.CapturaCentralizada {
                     ucTarjetaCirculacion1.EsperarStore();
 
                     BuscarDocumentos();
+
+
                     SivevLogger.Information("Tarjeta de circulación\nLos datos se guardaron correctamente.", SivevOrigen.Captura);
                 }
             } catch (Exception ex) {
@@ -801,8 +885,51 @@ namespace FrmComun.CapturaCentralizada {
             }
             tcPrincipal.SelectedTab = tpDocumentosAdicionales;
         }
+       
+        private async Task<bool> RegistrarDocumentosAdicionalesAsync() {
+            try {
+                if (!ucDocumentosAdicionales1.TryObtenerDocumentos(out List<DocumentoAdicionalDto> documentos, out string mensaje)) {
+                    Mostrar.Mensaje("Documentos adicionales", mensaje);
+                    return false;
+                }
+
+                var repo = new SivevRepository();
+                var connApp = _sesionCaptura?.Connection ?? throw new InvalidOperationException("No existe una sesión SQL activa.");
+
+                foreach (var documento in documentos.Where(d => d.TipoDocumentoId != 14)) {
+
+                    if (documento.Fecha.Date == new DateTime(1900, 1, 1)) {
+                        Mostrar.Mensaje("Documentos adicionales", $"Debe capturar la fecha de {documento.TituloFolioDocumento}.");
+                        return false;
+                    }
+
+                    var resultado = repo.SpAppCapturaDocumentoAdicionalSet(
+                        cnn: connApp,
+                        estacionId: _estacionId,
+                        accesoId: _accesoId,
+                        verificacionId: _verificacionId,
+                        documentoId: documento.DocumentoId,
+                        folio: documento.ValorReferencia.Trim(),
+                        fecha: documento.Fecha,
+                        noPresenta: false
+                    );
+
+                    if (resultado.MensajeId != 0) {
+                        var error = await repo.MensajeIdSQL(connApp, $"Error en SpAppCapturaDocumentoAdicionalSet {resultado.MensajeId}", resultado.MensajeId);
+                        Mostrar.Mensaje("Error al registrar documento adicional", error.Mensaje);
+                        return false;
+                    }
+                }
+                return true;
+            } catch (Exception ex) {
+                Mostrar.Mensaje("Error al registrar documentos adicionales",  ex.Message);
+                SivevLogger.Error($"RegistrarDocumentosAdicionalesAsync: {ex}", SivevOrigen.Captura);
+                return false;
+            }
+        }
         #endregion
         #region Ruta PDF
+        ///*
         private async void ucEscaneoDocumentos1_GuardarClick(object? sender, EventArgs e) {
             try {
                 ucEscaneoDocumentos1.VerificacionId = _verificacionId;
@@ -814,12 +941,11 @@ namespace FrmComun.CapturaCentralizada {
                 ucEscaneoDocumentos1.consultaFotocivicas = _datosFotocivicas;
                 ucEscaneoDocumentos1.consultaCitas = _datosCitas;
 
-
-
                 string ruta = ucEscaneoDocumentos1.GuardarPdf();
 
                 var repo = new SivevRepository();
                 var connApp = _sesionCaptura?.Connection ?? throw new InvalidOperationException("No existe una sesión SQL activa.");
+
 
                 var r = await repo.SpAppCapturaObtenerLineaNew(
                         cnn: connApp,
@@ -843,13 +969,17 @@ namespace FrmComun.CapturaCentralizada {
 
 
                 CapturaFinalizada?.Invoke();
+                
+                    
 
+                    
 
         } catch (Exception ex) {
                 Mostrar.Mensaje("Error", $"No se pudo guardar el documento.\n\n{ex.Message}");
                 SivevLogger.Error($"Error al guardar documento PDF: {ex}", SivevOrigen.Captura);
             }
         }
+        //*/
         #endregion
 
         #endregion
@@ -917,6 +1047,33 @@ namespace FrmComun.CapturaCentralizada {
 
         #endregion
 
+        #region Validar Vin
+        private bool ValidarVIN(string vin, out char digitoCorrecto) {
+            Dictionary<char, int> translit = new Dictionary<char, int>() {
+                {'A',1},{'B',2},{'C',3},{'D',4},{'E',5},{'F',6},{'G',7},{'H',8},
+                {'J',1},{'K',2},{'L',3},{'M',4},{'N',5},{'P',7},{'R',9},
+                {'S',2},{'T',3},{'U',4},{'V',5},{'W',6},{'X',7},{'Y',8},{'Z',9},
+                {'0',0},{'1',1},{'2',2},{'3',3},{'4',4},
+                {'5',5},{'6',6},{'7',7},{'8',8},{'9',9}
+            };
+            int[] pesos = { 8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2 };
+
+            if (vin.Length != 17)
+                throw new ArgumentException("El VIN debe tener 17 caracteres.");
+
+            int suma = 0;
+            for (int i = 0; i < vin.Length; i++) {
+                if (!translit.ContainsKey(vin[i]))
+                    throw new ArgumentException($"Carácter inválido en VIN: {vin[i]}");
+
+                suma += translit[vin[i]] * pesos[i];
+            }
+            int resto = suma % 11;
+            digitoCorrecto = (resto == 10) ? 'X' : resto.ToString()[0];
+
+            return vin[8] == digitoCorrecto;
+        }
+        #endregion
 
     }
 }

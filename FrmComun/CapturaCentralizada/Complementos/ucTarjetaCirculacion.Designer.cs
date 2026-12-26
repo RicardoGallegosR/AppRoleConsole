@@ -52,10 +52,6 @@
             lblClaveVehicular = new Label();
             txtClaveVehicular = new TextBox();
             cbTCElectronica = new CheckBox();
-            dtpFFactura = new DateTimePicker();
-            lblFechaFactura = new Label();
-            lblFacturaFolio = new Label();
-            txtFacturaFolio = new TextBox();
             pnlFooter = new Panel();
             flpSeleecionVehicular = new FlowLayoutPanel();
             btnGuardar = new Button();
@@ -114,15 +110,10 @@
             tlpTarjetaCirculacion.Controls.Add(lblClaveVehicular, 0, 6);
             tlpTarjetaCirculacion.Controls.Add(txtClaveVehicular, 1, 6);
             tlpTarjetaCirculacion.Controls.Add(cbTCElectronica, 3, 5);
-            tlpTarjetaCirculacion.Controls.Add(dtpFFactura, 1, 7);
-            tlpTarjetaCirculacion.Controls.Add(lblFechaFactura, 0, 7);
-            tlpTarjetaCirculacion.Controls.Add(lblFacturaFolio, 2, 7);
-            tlpTarjetaCirculacion.Controls.Add(txtFacturaFolio, 3, 7);
             tlpTarjetaCirculacion.Dock = DockStyle.Fill;
             tlpTarjetaCirculacion.Location = new Point(0, 0);
             tlpTarjetaCirculacion.Name = "tlpTarjetaCirculacion";
-            tlpTarjetaCirculacion.RowCount = 8;
-            tlpTarjetaCirculacion.RowStyles.Add(new RowStyle(SizeType.Percent, 12.5F));
+            tlpTarjetaCirculacion.RowCount = 7;
             tlpTarjetaCirculacion.RowStyles.Add(new RowStyle(SizeType.Percent, 12.5F));
             tlpTarjetaCirculacion.RowStyles.Add(new RowStyle(SizeType.Percent, 12.5F));
             tlpTarjetaCirculacion.RowStyles.Add(new RowStyle(SizeType.Percent, 12.5F));
@@ -138,9 +129,9 @@
             lblApellidoMaterno.Dock = DockStyle.Fill;
             lblApellidoMaterno.Font = new Font("Segoe UI", 9F);
             lblApellidoMaterno.ForeColor = Color.FromArgb(45, 55, 65);
-            lblApellidoMaterno.Location = new Point(397, 26);
+            lblApellidoMaterno.Location = new Point(397, 30);
             lblApellidoMaterno.Name = "lblApellidoMaterno";
-            lblApellidoMaterno.Size = new Size(112, 26);
+            lblApellidoMaterno.Size = new Size(112, 30);
             lblApellidoMaterno.TabIndex = 0;
             lblApellidoMaterno.Text = "APELLIDO MATERNO";
             lblApellidoMaterno.TextAlign = ContentAlignment.MiddleRight;
@@ -149,7 +140,7 @@
             // 
             txtNombre.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             txtNombre.Font = new Font("Segoe UI", 10.5F);
-            txtNombre.Location = new Point(118, 0);
+            txtNombre.Location = new Point(118, 2);
             txtNombre.Margin = new Padding(0);
             txtNombre.Name = "txtNombre";
             txtNombre.Size = new Size(276, 26);
@@ -159,7 +150,7 @@
             // 
             txtApellidoMaterno.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             txtApellidoMaterno.Font = new Font("Segoe UI", 10.5F);
-            txtApellidoMaterno.Location = new Point(512, 26);
+            txtApellidoMaterno.Location = new Point(512, 32);
             txtApellidoMaterno.Margin = new Padding(0);
             txtApellidoMaterno.Name = "txtApellidoMaterno";
             txtApellidoMaterno.Size = new Size(277, 26);
@@ -170,7 +161,7 @@
             lblNombre.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             lblNombre.Font = new Font("Segoe UI", 9F);
             lblNombre.ForeColor = Color.FromArgb(45, 55, 65);
-            lblNombre.Location = new Point(3, 0);
+            lblNombre.Location = new Point(3, 2);
             lblNombre.Name = "lblNombre";
             lblNombre.Size = new Size(112, 26);
             lblNombre.TabIndex = 0;
@@ -181,9 +172,9 @@
             // 
             lblTubosEscape.Dock = DockStyle.Fill;
             lblTubosEscape.Font = new Font("Segoe UI", 9F);
-            lblTubosEscape.Location = new Point(397, 104);
+            lblTubosEscape.Location = new Point(397, 120);
             lblTubosEscape.Name = "lblTubosEscape";
-            lblTubosEscape.Size = new Size(112, 26);
+            lblTubosEscape.Size = new Size(112, 30);
             lblTubosEscape.TabIndex = 0;
             lblTubosEscape.Text = "TUBOS DE ESCAPE";
             lblTubosEscape.TextAlign = ContentAlignment.MiddleRight;
@@ -192,9 +183,9 @@
             // 
             lblFolioTC.Dock = DockStyle.Fill;
             lblFolioTC.Font = new Font("Segoe UI", 8F);
-            lblFolioTC.Location = new Point(397, 78);
+            lblFolioTC.Location = new Point(397, 90);
             lblFolioTC.Name = "lblFolioTC";
-            lblFolioTC.Size = new Size(112, 26);
+            lblFolioTC.Size = new Size(112, 30);
             lblFolioTC.TabIndex = 0;
             lblFolioTC.Text = "FOLIO TARJETA CIRCULACION";
             lblFolioTC.TextAlign = ContentAlignment.MiddleRight;
@@ -203,9 +194,9 @@
             // 
             lblModelo.Dock = DockStyle.Fill;
             lblModelo.Font = new Font("Segoe UI", 9F);
-            lblModelo.Location = new Point(397, 52);
+            lblModelo.Location = new Point(397, 60);
             lblModelo.Name = "lblModelo";
-            lblModelo.Size = new Size(112, 26);
+            lblModelo.Size = new Size(112, 30);
             lblModelo.TabIndex = 0;
             lblModelo.Text = "MODELO";
             lblModelo.TextAlign = ContentAlignment.MiddleRight;
@@ -213,11 +204,12 @@
             // nudTubosEscape
             // 
             nudTubosEscape.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            nudTubosEscape.Location = new Point(515, 107);
+            nudTubosEscape.Font = new Font("Segoe UI", 12F);
+            nudTubosEscape.Location = new Point(515, 123);
             nudTubosEscape.Maximum = new decimal(new int[] { 2, 0, 0, 0 });
             nudTubosEscape.Minimum = new decimal(new int[] { 1, 0, 0, 0 });
             nudTubosEscape.Name = "nudTubosEscape";
-            nudTubosEscape.Size = new Size(271, 23);
+            nudTubosEscape.Size = new Size(271, 29);
             nudTubosEscape.TabIndex = 10;
             nudTubosEscape.Value = new decimal(new int[] { 2, 0, 0, 0 });
             // 
@@ -225,29 +217,30 @@
             // 
             nudModelo.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             nudModelo.Enabled = false;
-            nudModelo.Location = new Point(515, 55);
+            nudModelo.Font = new Font("Segoe UI", 12F);
+            nudModelo.Location = new Point(515, 63);
             nudModelo.Maximum = new decimal(new int[] { 3000, 0, 0, 0 });
             nudModelo.Minimum = new decimal(new int[] { 1900, 0, 0, 0 });
             nudModelo.Name = "nudModelo";
-            nudModelo.Size = new Size(271, 23);
+            nudModelo.Size = new Size(271, 29);
             nudModelo.TabIndex = 8;
             nudModelo.Value = new decimal(new int[] { 1900, 0, 0, 0 });
             // 
             // txtFolioTC
             // 
             txtFolioTC.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            txtFolioTC.Font = new Font("Segoe UI", 10.5F);
-            txtFolioTC.Location = new Point(512, 78);
+            txtFolioTC.Font = new Font("Segoe UI", 12F);
+            txtFolioTC.Location = new Point(512, 90);
             txtFolioTC.Margin = new Padding(0);
             txtFolioTC.Name = "txtFolioTC";
-            txtFolioTC.Size = new Size(277, 26);
+            txtFolioTC.Size = new Size(277, 29);
             txtFolioTC.TabIndex = 9;
             // 
             // lblFTC
             // 
             lblFTC.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             lblFTC.Font = new Font("Segoe UI", 9F);
-            lblFTC.Location = new Point(3, 130);
+            lblFTC.Location = new Point(3, 152);
             lblFTC.Name = "lblFTC";
             lblFTC.Size = new Size(112, 26);
             lblFTC.TabIndex = 0;
@@ -258,7 +251,7 @@
             // 
             lblCombustible.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             lblCombustible.Font = new Font("Segoe UI", 9F);
-            lblCombustible.Location = new Point(3, 104);
+            lblCombustible.Location = new Point(3, 122);
             lblCombustible.Name = "lblCombustible";
             lblCombustible.Size = new Size(112, 26);
             lblCombustible.TabIndex = 0;
@@ -270,7 +263,7 @@
             lblSubMarca.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             lblSubMarca.Font = new Font("Segoe UI", 9F);
             lblSubMarca.ForeColor = Color.FromArgb(45, 55, 65);
-            lblSubMarca.Location = new Point(3, 78);
+            lblSubMarca.Location = new Point(3, 92);
             lblSubMarca.Name = "lblSubMarca";
             lblSubMarca.Size = new Size(112, 26);
             lblSubMarca.TabIndex = 0;
@@ -282,7 +275,7 @@
             lblMarca.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             lblMarca.Font = new Font("Segoe UI", 9F);
             lblMarca.ForeColor = Color.FromArgb(45, 55, 65);
-            lblMarca.Location = new Point(3, 52);
+            lblMarca.Location = new Point(3, 62);
             lblMarca.Name = "lblMarca";
             lblMarca.Size = new Size(112, 26);
             lblMarca.TabIndex = 0;
@@ -292,9 +285,10 @@
             // dtpFTC
             // 
             dtpFTC.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            dtpFTC.Location = new Point(121, 133);
+            dtpFTC.Font = new Font("Segoe UI", 12F);
+            dtpFTC.Location = new Point(121, 153);
             dtpFTC.Name = "dtpFTC";
-            dtpFTC.Size = new Size(270, 23);
+            dtpFTC.Size = new Size(270, 29);
             dtpFTC.TabIndex = 11;
             // 
             // cbCombustibles
@@ -304,7 +298,7 @@
             cbCombustibles.Font = new Font("Segoe UI", 12F);
             cbCombustibles.ForeColor = Color.Black;
             cbCombustibles.FormattingEnabled = true;
-            cbCombustibles.Location = new Point(121, 107);
+            cbCombustibles.Location = new Point(121, 123);
             cbCombustibles.Name = "cbCombustibles";
             cbCombustibles.Size = new Size(270, 29);
             cbCombustibles.TabIndex = 7;
@@ -313,24 +307,24 @@
             // 
             cbSubmarcas.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             cbSubmarcas.DropDownStyle = ComboBoxStyle.DropDownList;
-            cbSubmarcas.Font = new Font("Segoe UI", 10F);
+            cbSubmarcas.Font = new Font("Segoe UI", 12F);
             cbSubmarcas.ForeColor = Color.Black;
             cbSubmarcas.FormattingEnabled = true;
-            cbSubmarcas.Location = new Point(121, 81);
+            cbSubmarcas.Location = new Point(121, 93);
             cbSubmarcas.Name = "cbSubmarcas";
-            cbSubmarcas.Size = new Size(270, 25);
+            cbSubmarcas.Size = new Size(270, 29);
             cbSubmarcas.TabIndex = 6;
             // 
             // cbMarcas
             // 
             cbMarcas.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             cbMarcas.DropDownStyle = ComboBoxStyle.DropDownList;
-            cbMarcas.Font = new Font("Segoe UI", 10F);
+            cbMarcas.Font = new Font("Segoe UI", 12F);
             cbMarcas.ForeColor = Color.Black;
             cbMarcas.FormattingEnabled = true;
-            cbMarcas.Location = new Point(121, 55);
+            cbMarcas.Location = new Point(121, 63);
             cbMarcas.Name = "cbMarcas";
-            cbMarcas.Size = new Size(270, 25);
+            cbMarcas.Size = new Size(270, 29);
             cbMarcas.TabIndex = 5;
             // 
             // lblApellidoPaterno
@@ -338,7 +332,7 @@
             lblApellidoPaterno.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             lblApellidoPaterno.Font = new Font("Segoe UI", 9F);
             lblApellidoPaterno.ForeColor = Color.FromArgb(45, 55, 65);
-            lblApellidoPaterno.Location = new Point(3, 26);
+            lblApellidoPaterno.Location = new Point(3, 32);
             lblApellidoPaterno.Name = "lblApellidoPaterno";
             lblApellidoPaterno.Size = new Size(112, 26);
             lblApellidoPaterno.TabIndex = 0;
@@ -352,7 +346,7 @@
             lblTipoPersona.ForeColor = Color.FromArgb(45, 55, 65);
             lblTipoPersona.Location = new Point(397, 0);
             lblTipoPersona.Name = "lblTipoPersona";
-            lblTipoPersona.Size = new Size(112, 26);
+            lblTipoPersona.Size = new Size(112, 30);
             lblTipoPersona.TabIndex = 0;
             lblTipoPersona.Text = "TIPO PERSONA";
             lblTipoPersona.TextAlign = ContentAlignment.MiddleRight;
@@ -361,7 +355,7 @@
             // 
             txtApellidoPaterno.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             txtApellidoPaterno.Font = new Font("Segoe UI", 10.5F);
-            txtApellidoPaterno.Location = new Point(118, 26);
+            txtApellidoPaterno.Location = new Point(118, 32);
             txtApellidoPaterno.Margin = new Padding(0);
             txtApellidoPaterno.Name = "txtApellidoPaterno";
             txtApellidoPaterno.Size = new Size(276, 26);
@@ -371,10 +365,10 @@
             // 
             cbTipoPersona.AutoSize = true;
             cbTipoPersona.Dock = DockStyle.Fill;
-            cbTipoPersona.Font = new Font("Segoe UI Semibold", 9.75F, FontStyle.Bold, GraphicsUnit.Point, 0);
+            cbTipoPersona.Font = new Font("Segoe UI Semibold", 12.75F, FontStyle.Bold);
             cbTipoPersona.Location = new Point(515, 3);
             cbTipoPersona.Name = "cbTipoPersona";
-            cbTipoPersona.Size = new Size(271, 20);
+            cbTipoPersona.Size = new Size(271, 24);
             cbTipoPersona.TabIndex = 1;
             cbTipoPersona.Text = "Moral";
             cbTipoPersona.UseVisualStyleBackColor = true;
@@ -382,7 +376,7 @@
             // lblConfirmarCV
             // 
             lblConfirmarCV.Font = new Font("Segoe UI", 8F);
-            lblConfirmarCV.Location = new Point(397, 156);
+            lblConfirmarCV.Location = new Point(397, 180);
             lblConfirmarCV.Name = "lblConfirmarCV";
             lblConfirmarCV.Size = new Size(112, 26);
             lblConfirmarCV.TabIndex = 0;
@@ -392,11 +386,11 @@
             // txtConfirmarClaveVehicular
             // 
             txtConfirmarClaveVehicular.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            txtConfirmarClaveVehicular.Font = new Font("Segoe UI", 10.5F);
-            txtConfirmarClaveVehicular.Location = new Point(512, 156);
+            txtConfirmarClaveVehicular.Font = new Font("Segoe UI", 12F);
+            txtConfirmarClaveVehicular.Location = new Point(512, 183);
             txtConfirmarClaveVehicular.Margin = new Padding(0);
             txtConfirmarClaveVehicular.Name = "txtConfirmarClaveVehicular";
-            txtConfirmarClaveVehicular.Size = new Size(277, 26);
+            txtConfirmarClaveVehicular.Size = new Size(277, 29);
             txtConfirmarClaveVehicular.TabIndex = 13;
             txtConfirmarClaveVehicular.TextChanged += txtConfirmarClaveVehicular_TextChanged;
             txtConfirmarClaveVehicular.KeyDown += txtConfirmarClaveVehicular_KeyDown;
@@ -406,9 +400,9 @@
             // 
             lblClaveVehicular.Dock = DockStyle.Fill;
             lblClaveVehicular.Font = new Font("Segoe UI", 9F);
-            lblClaveVehicular.Location = new Point(3, 156);
+            lblClaveVehicular.Location = new Point(3, 180);
             lblClaveVehicular.Name = "lblClaveVehicular";
-            lblClaveVehicular.Size = new Size(112, 26);
+            lblClaveVehicular.Size = new Size(112, 35);
             lblClaveVehicular.TabIndex = 0;
             lblClaveVehicular.Text = "CLAVE VEHICULAR";
             lblClaveVehicular.TextAlign = ContentAlignment.MiddleRight;
@@ -416,11 +410,11 @@
             // txtClaveVehicular
             // 
             txtClaveVehicular.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            txtClaveVehicular.Font = new Font("Segoe UI", 10.5F);
-            txtClaveVehicular.Location = new Point(118, 156);
+            txtClaveVehicular.Font = new Font("Segoe UI", 12F);
+            txtClaveVehicular.Location = new Point(118, 183);
             txtClaveVehicular.Margin = new Padding(0);
             txtClaveVehicular.Name = "txtClaveVehicular";
-            txtClaveVehicular.Size = new Size(276, 26);
+            txtClaveVehicular.Size = new Size(276, 29);
             txtClaveVehicular.TabIndex = 12;
             txtClaveVehicular.TextChanged += txtClaveVehicular_TextChanged;
             // 
@@ -429,53 +423,13 @@
             cbTCElectronica.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             cbTCElectronica.AutoSize = true;
             cbTCElectronica.Font = new Font("Segoe UI Semibold", 9.75F, FontStyle.Bold);
-            cbTCElectronica.Location = new Point(515, 133);
+            cbTCElectronica.Location = new Point(515, 154);
             cbTCElectronica.Name = "cbTCElectronica";
-            cbTCElectronica.Size = new Size(271, 20);
+            cbTCElectronica.Size = new Size(271, 21);
             cbTCElectronica.TabIndex = 14;
             cbTCElectronica.Text = "TARJETA C. ELECTRONICA";
             cbTCElectronica.UseVisualStyleBackColor = true;
             cbTCElectronica.CheckedChanged += cbTCElectronica_CheckedChanged;
-            // 
-            // dtpFFactura
-            // 
-            dtpFFactura.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            dtpFFactura.Location = new Point(121, 187);
-            dtpFFactura.Name = "dtpFFactura";
-            dtpFFactura.Size = new Size(270, 23);
-            dtpFFactura.TabIndex = 16;
-            // 
-            // lblFechaFactura
-            // 
-            lblFechaFactura.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            lblFechaFactura.Font = new Font("Segoe UI", 9F);
-            lblFechaFactura.Location = new Point(3, 185);
-            lblFechaFactura.Name = "lblFechaFactura";
-            lblFechaFactura.Size = new Size(112, 26);
-            lblFechaFactura.TabIndex = 15;
-            lblFechaFactura.Text = "FECHA FACTURA";
-            lblFechaFactura.TextAlign = ContentAlignment.MiddleRight;
-            // 
-            // lblFacturaFolio
-            // 
-            lblFacturaFolio.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            lblFacturaFolio.Font = new Font("Segoe UI", 9F);
-            lblFacturaFolio.Location = new Point(397, 185);
-            lblFacturaFolio.Name = "lblFacturaFolio";
-            lblFacturaFolio.Size = new Size(112, 26);
-            lblFacturaFolio.TabIndex = 17;
-            lblFacturaFolio.Text = "FACTURA FOLIO";
-            lblFacturaFolio.TextAlign = ContentAlignment.MiddleRight;
-            // 
-            // txtFacturaFolio
-            // 
-            txtFacturaFolio.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            txtFacturaFolio.Font = new Font("Segoe UI", 10.5F);
-            txtFacturaFolio.Location = new Point(512, 185);
-            txtFacturaFolio.Margin = new Padding(0);
-            txtFacturaFolio.Name = "txtFacturaFolio";
-            txtFacturaFolio.Size = new Size(277, 26);
-            txtFacturaFolio.TabIndex = 18;
             // 
             // pnlFooter
             // 
@@ -589,10 +543,6 @@
         private Label lblConfirmarCV;
         private TextBox txtConfirmarClaveVehicular;
         private CheckBox cbTCElectronica;
-        private Label lblFechaFactura;
-        private DateTimePicker dtpFFactura;
-        private Label lblFacturaFolio;
-        private TextBox txtFacturaFolio;
         private TextBox textBox1;
     }
 }

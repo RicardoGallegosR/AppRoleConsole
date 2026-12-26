@@ -24,25 +24,47 @@
         /// </summary>
         private void InitializeComponent() {
             pnlPrincipal = new Panel();
+            pnlSecundario = new Panel();
+            dgvDocumentos = new DataGridView();
             flpVisita = new FlowLayoutPanel();
             btnAgregar = new Button();
             btnEliminar = new Button();
-            dgvDocumentos = new DataGridView();
             pnlPrincipal.SuspendLayout();
-            flpVisita.SuspendLayout();
+            pnlSecundario.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)dgvDocumentos).BeginInit();
+            flpVisita.SuspendLayout();
             SuspendLayout();
             // 
             // pnlPrincipal
             // 
             pnlPrincipal.BackColor = Color.White;
+            pnlPrincipal.Controls.Add(pnlSecundario);
             pnlPrincipal.Controls.Add(flpVisita);
-            pnlPrincipal.Controls.Add(dgvDocumentos);
             pnlPrincipal.Dock = DockStyle.Fill;
             pnlPrincipal.Location = new Point(0, 0);
             pnlPrincipal.Name = "pnlPrincipal";
             pnlPrincipal.Size = new Size(855, 166);
             pnlPrincipal.TabIndex = 0;
+            // 
+            // pnlSecundario
+            // 
+            pnlSecundario.Controls.Add(dgvDocumentos);
+            pnlSecundario.Dock = DockStyle.Fill;
+            pnlSecundario.Location = new Point(0, 0);
+            pnlSecundario.Name = "pnlSecundario";
+            pnlSecundario.Size = new Size(855, 116);
+            pnlSecundario.TabIndex = 2;
+            // 
+            // dgvDocumentos
+            // 
+            dgvDocumentos.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+            dgvDocumentos.Dock = DockStyle.Fill;
+            dgvDocumentos.Location = new Point(0, 0);
+            dgvDocumentos.Margin = new Padding(10);
+            dgvDocumentos.Name = "dgvDocumentos";
+            dgvDocumentos.Size = new Size(855, 116);
+            dgvDocumentos.TabIndex = 0;
+            dgvDocumentos.CellContentClick += dgvDocumentos_CellContentClick;
             // 
             // flpVisita
             // 
@@ -94,17 +116,6 @@
             btnEliminar.UseVisualStyleBackColor = false;
             btnEliminar.Visible = false;
             // 
-            // dgvDocumentos
-            // 
-            dgvDocumentos.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
-            dgvDocumentos.Dock = DockStyle.Fill;
-            dgvDocumentos.Location = new Point(0, 0);
-            dgvDocumentos.Margin = new Padding(10);
-            dgvDocumentos.Name = "dgvDocumentos";
-            dgvDocumentos.Size = new Size(855, 166);
-            dgvDocumentos.TabIndex = 0;
-            dgvDocumentos.CellContentClick += dgvDocumentos_CellContentClick;
-            // 
             // ucDocumentosAdicionales
             // 
             AutoScaleDimensions = new SizeF(7F, 15F);
@@ -113,9 +124,10 @@
             Name = "ucDocumentosAdicionales";
             Size = new Size(855, 166);
             pnlPrincipal.ResumeLayout(false);
+            pnlSecundario.ResumeLayout(false);
+            ((System.ComponentModel.ISupportInitialize)dgvDocumentos).EndInit();
             flpVisita.ResumeLayout(false);
             flpVisita.PerformLayout();
-            ((System.ComponentModel.ISupportInitialize)dgvDocumentos).EndInit();
             ResumeLayout(false);
         }
 
@@ -126,5 +138,6 @@
         private FlowLayoutPanel flpVisita;
         private Button btnAgregar;
         private Button btnEliminar;
+        private Panel pnlSecundario;
     }
 }

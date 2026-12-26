@@ -1,4 +1,5 @@
-﻿using FrmComun.Utils;
+﻿using DPFP_SMA.Utils;
+using FrmComun.Utils;
 using SQLSIVEV.Domain.Models;
 
 namespace FrmComun.CapturaCentralizada.Complementos {

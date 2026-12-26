@@ -15,9 +15,9 @@ namespace FrmComun.CapturaCentralizada.Complementos {
         public string ApellidoMaterno => txtApellidoMaterno.Text.Trim();
         public bool EsPersonaFisica => cbTipoPersona.Checked;
         public bool TarjetaCirculacionElectronica => cbTCElectronica.Checked;
-        public string FacturaFolio => txtFacturaFolio.Text.Trim();
+        //public string FacturaFolio => txtFacturaFolio.Text.Trim();
         public DateTime FechaTC => dtpFTC.Value;
-        public DateTime FechaFactura => dtpFFactura.Value;
+        //public DateTime FechaFactura => dtpFFactura.Value;
         public int Modelo => (int)nudModelo.Value;
         public string FolioTarjetaCirculacion => txtFolioTC.Text.Trim();
 
@@ -46,14 +46,14 @@ namespace FrmComun.CapturaCentralizada.Complementos {
             dtpFTC.MaxDate = DateTime.Today;
             dtpFTC.Value = DateTime.Today;
 
-
+            /*
             dtpFFactura.Format = DateTimePickerFormat.Custom;
             dtpFFactura.CustomFormat = "yyyy/MM/dd";
             dtpFFactura.MinDate = new DateTime(1900, 1, 1);
             dtpFFactura.MaxDate = DateTime.Today;
             dtpFFactura.Value = DateTime.Today;
 
-
+            */
             txtNombre.CharacterCasing = CharacterCasing.Upper;
 
 
@@ -63,7 +63,7 @@ namespace FrmComun.CapturaCentralizada.Complementos {
             txtClaveVehicular.TextChanged += (s, ev) => Expresiones.SanitizeByRegex(txtClaveVehicular, @"[^0-9]");
             txtConfirmarClaveVehicular.TextChanged += (s, ev) => Expresiones.SanitizeByRegex(txtConfirmarClaveVehicular, @"[^0-9]");
             
-            txtFacturaFolio.TextChanged += (s, ev) => Expresiones.SanitizeByRegex(txtFacturaFolio, @"[^A-Z0-9]");
+            //txtFacturaFolio.TextChanged += (s, ev) => Expresiones.SanitizeByRegex(txtFacturaFolio, @"[^A-Z0-9]");
 
             txtNombre.TextChanged += txtNombre_TextChanged;
             txtFolioTC.TextChanged += (s, ev) => Expresiones.SanitizeByRegex(txtFolioTC, @"[^0-9]");
@@ -100,6 +100,14 @@ namespace FrmComun.CapturaCentralizada.Complementos {
 
             Load += uucTarjetaCirculacion_Load;
         }
+
+        public void bloqueoMarcaModelo(bool flag = false) {
+            cbMarcas.Enabled = flag;
+            nudModelo.Enabled = flag;
+        }
+
+
+
 
         private void uucTarjetaCirculacion_Load(object sender, EventArgs e) {
             lblConfirmarCV.Visible = false;
@@ -270,6 +278,43 @@ namespace FrmComun.CapturaCentralizada.Complementos {
                 txtNombre.SelectAll();
             });
         }
+        public void EnfocarApellidoPaterno() {
+            BeginInvoke(() => {
+                txtApellidoPaterno.Focus();
+                txtApellidoPaterno.SelectAll();
+            });
+        }
+        public void EnfocarApellidoMaterno() {
+            BeginInvoke(() => {
+                txtApellidoMaterno.Focus();
+                txtApellidoMaterno.SelectAll();
+            });
+        }
+        public void EnfocarFechaTC() {
+            BeginInvoke(() => {
+                dtpFTC.Focus();
+                SendKeys.Send("{HOME}");
+            });
+        }
+
+        public void EnfocarFolioTC() {
+            BeginInvoke(() => {
+                txtFolioTC.Focus();
+                txtFolioTC.SelectAll();
+            });
+        }
+        public void EnfocarCombustible() {
+            BeginInvoke(() => {
+                cbCombustibles.Focus();
+            });
+        }
+        public void EnfocarClaveVehicular() {
+            BeginInvoke(() => {
+                txtClaveVehicular.Focus();
+                txtClaveVehicular.SelectAll();
+            });
+        }
+
         public void EstablecerModoEdicion(bool editar) {
             _editando = editar;
 
@@ -325,7 +370,7 @@ namespace FrmComun.CapturaCentralizada.Complementos {
 
 
 
-
+        
 
         private void btnEditar_Click(object sender, EventArgs e) => Editar?.Invoke(this, e);
         private void btnGuardar_Click(object sender, EventArgs e) => Guardar?.Invoke(this, e);

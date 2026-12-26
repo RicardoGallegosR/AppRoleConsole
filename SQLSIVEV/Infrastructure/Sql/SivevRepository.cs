@@ -580,7 +580,11 @@ namespace SQLSIVEV.Infrastructure.Sql {
 
         #endregion
         #region Captura de datos de Tarjeta de circulación
-        public async Task<SpAppCapturaDatosSetResult> SpAppCapturaDatosSet2026Async(SqlConnection cnn, Guid estacionId,  Guid accesoId, Guid verificacionId, Guid verificacionAntId, int submarcaId, int ClaveVehicular, byte combustibleId, bool esEmpresa, string nombre, string apelPaterno, string apelMaterno, string tarjetaFolio, string FacturaFolio, DateTime FacturaFecha, DateTime tarjetaFecha, byte tubosEscape, byte[] imagenFactura, byte[] imagenTarjetaCirculacion, bool TarjetaCirculacionElectronica,CancellationToken ct = default) {
+        public async Task<SpAppCapturaDatosSetResult> SpAppCapturaDatosSet2026Async(SqlConnection cnn, Guid estacionId,  Guid accesoId, Guid verificacionId, Guid verificacionAntId, int submarcaId, int ClaveVehicular, byte combustibleId, bool esEmpresa, string nombre, string apelPaterno, string apelMaterno, string tarjetaFolio,
+            //string FacturaFolio, 
+            //DateTime FacturaFecha, 
+            DateTime tarjetaFecha, 
+            byte tubosEscape, byte[] imagenFactura, byte[] imagenTarjetaCirculacion, bool TarjetaCirculacionElectronica,CancellationToken ct = default) {
             ArgumentNullException.ThrowIfNull(cnn);
             using var cmd = new SqlCommand("VfcCaptura.SpAppCapturaDatos2026Set", cnn) {
                 CommandType = CommandType.StoredProcedure
@@ -619,8 +623,8 @@ namespace SQLSIVEV.Infrastructure.Sql {
 
             // Tarjeta de circulación
             cmd.Parameters.Add("@vcTarjetaFolio", SqlDbType.VarChar, 15).Value = tarjetaFolio;
-            cmd.Parameters.Add("@vcFacturaFolio", SqlDbType.VarChar, 11).Value = FacturaFolio;
-            cmd.Parameters.Add("@sdFacturaFecha", SqlDbType.SmallDateTime).Value = FacturaFecha;
+            //cmd.Parameters.Add("@vcFacturaFolio", SqlDbType.VarChar, 11).Value = FacturaFolio;
+            //cmd.Parameters.Add("@sdFacturaFecha", SqlDbType.SmallDateTime).Value = FacturaFecha;
             cmd.Parameters.Add("@sdTarjetaFecha", SqlDbType.SmallDateTime).Value = tarjetaFecha;
             cmd.Parameters.Add("@tiTubosEscape",  SqlDbType.TinyInt).Value = tubosEscape;
             cmd.Parameters.Add("@bTarjetaCirculacionElectronica", SqlDbType.Bit).Value = TarjetaCirculacionElectronica;
@@ -712,11 +716,9 @@ namespace SQLSIVEV.Infrastructure.Sql {
 
 
         #region Facturas
-        public StoreResult<List<DocumentoAdicionalSetDto>> SpAppCapturaDocumentoAdicionalSet(SqlConnection cnn, Guid estacionId, Guid accesoId, Guid verificacionId, Guid DocumentoId, string Folio, DateTime FechaFactura, bool NoPresenta) {
+        public StoreResult<bool> SpAppCapturaDocumentoAdicionalSet(SqlConnection cnn, Guid estacionId, Guid accesoId, Guid verificacionId, Guid documentoId, string folio, DateTime fecha, bool noPresenta) {
             if (cnn.State != ConnectionState.Open)
                 throw new InvalidOperationException("La conexión debe estar abierta.");
-
-            var documentos = new List<DocumentoAdicionalSetDto>();
 
             using var cmd = cnn.CreateCommand();
 
@@ -733,45 +735,21 @@ namespace SQLSIVEV.Infrastructure.Sql {
             cmd.Parameters.Add("@uiEstacionId", SqlDbType.UniqueIdentifier).Value = estacionId;
             cmd.Parameters.Add("@uiAccesoId", SqlDbType.UniqueIdentifier).Value = accesoId;
             cmd.Parameters.Add("@uiVerificacionId", SqlDbType.UniqueIdentifier).Value = verificacionId;
-            cmd.Parameters.Add("@uiDocumentoId", SqlDbType.UniqueIdentifier).Value = DocumentoId;
-            cmd.Parameters.Add("@vcFolio", SqlDbType.UniqueIdentifier).Value = Folio;
-            cmd.Parameters.Add("@dtFecha", SqlDbType.UniqueIdentifier).Value = FechaFactura;
-            cmd.Parameters.Add("@bNoPresenta", SqlDbType.UniqueIdentifier).Value = NoPresenta;
+            cmd.Parameters.Add("@uiDocumentoId", SqlDbType.UniqueIdentifier).Value = documentoId;
 
+            cmd.Parameters.Add("@vcFolio", SqlDbType.VarChar, 50).Value = folio;
+            cmd.Parameters.Add("@dtFecha", SqlDbType.SmallDateTime).Value = fecha;
+            cmd.Parameters.Add("@bNoPresenta", SqlDbType.Bit).Value = noPresenta;
 
+            cmd.ExecuteNonQuery();
 
+            int mensajeId = Convert.ToInt32(pMsg.Value);
+            short resultadoId = Convert.ToInt16(pRes.Value);
 
-
-            using (var reader = cmd.ExecuteReader()) {
-                int ordDocumentoId = reader.GetOrdinal("DocumentoId");
-                int ordTipoDocumentoId = reader.GetOrdinal("TipoDocumentoId");
-                int ordTituloFolioDocumento = reader.GetOrdinal("TituloFolioDocumento");
-                int ordReferencia =           reader.GetOrdinal("Referencia");
-                int ordTipoAdeudoId =         reader.GetOrdinal("TipoAdeudoId");
-                int ordAdeudoId =             reader.GetOrdinal("AdeudoId");
-                int ordRequiereImagen =       reader.GetOrdinal("RequiereImagen");
-
-                while (reader.Read()) {
-                    documentos.Add(new DocumentoAdicionalSetDto {
-                        DocumentoId = reader.IsDBNull(ordDocumentoId) ? Guid.Empty : reader.GetGuid(ordDocumentoId),
-                        TipoDocumentoId = reader.IsDBNull(ordTipoDocumentoId) ? 0 : Convert.ToInt32(reader.GetValue(ordTipoDocumentoId)),
-                        TituloFolioDocumento = reader.IsDBNull(ordTituloFolioDocumento) ? string.Empty : reader.GetString(ordTituloFolioDocumento),
-                        Referencia = reader.IsDBNull(ordReferencia) ? string.Empty : reader.GetString(ordReferencia),
-                        TipoAdeudoId = reader.IsDBNull(ordTipoAdeudoId) ? 0 : Convert.ToInt32(reader.GetValue(ordTipoAdeudoId)),
-                        AdeudoId = reader.IsDBNull(ordAdeudoId) ? Guid.Empty : reader.GetGuid(ordAdeudoId),
-                        RequiereImagen = !reader.IsDBNull(ordRequiereImagen) && Convert.ToBoolean(reader.GetValue(ordRequiereImagen))
-                    });
-                }
-            }
-
-            // Los OUTPUT se leen después de cerrar el DataReader.
-            int mensajeId =     pMsg.Value == DBNull.Value ? 0 : Convert.ToInt32(pMsg.Value);
-            short resultadoId = pRes.Value == DBNull.Value ? (short)0 : Convert.ToInt16(pRes.Value);
-
-            return new StoreResult<List<DocumentoAdicionalSetDto>> {
+            return new StoreResult<bool> {
                 MensajeId = mensajeId,
                 ResultadoId = resultadoId,
-                Data = documentos
+                Data = mensajeId == 0
             };
         }
 
@@ -1027,7 +1005,7 @@ namespace SQLSIVEV.Infrastructure.Sql {
             using var cmd = cnn.CreateCommand();
 
             cmd.CommandType = CommandType.StoredProcedure;
-            cmd.CommandText = "SivAppComun.SpAppSubmarcasGet";
+            cmd.CommandText = "SivAppComun.SpAppSubmarcasTipoExentoGet";
             cmd.CommandTimeout = _timeout;
 
             var pMsg = cmd.Parameters.Add("@iMensajeId", SqlDbType.Int);

@@ -255,7 +255,7 @@ namespace SQLSIVEV.Domain.Models {
         // Campos de captura de la UI.
         // No vienen del GET actual.
         public string ValorReferencia { get; set; }  = string.Empty;
-        public DateTime? Fecha { get; set; }
+        public DateTime Fecha { get; set; }
         public bool? NoPresenta { get; set; }
     }
     #endregion

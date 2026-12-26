@@ -244,5 +244,14 @@ namespace FrmComun.CapturaCentralizada.Complementos {
 
             btnSeleccionVehiculo.Enabled = false;
         }
+
+        public void EditarVinInvalido() {
+            txtVin.UseSystemPasswordChar = false;
+            txtVin.PasswordChar = '\0';
+            txtVin.Focus();
+            txtVin.SelectionStart = txtVin.Text.Length;
+        }
+
+
     }
 }

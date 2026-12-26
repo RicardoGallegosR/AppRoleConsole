@@ -1,4 +1,6 @@
-﻿using SQLSIVEV.Domain.Models;
+﻿using DPFP_SMA.Utils;
+using FrmComun.Utils;
+using SQLSIVEV.Domain.Models;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -8,6 +10,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using System.Globalization;
 
 namespace FrmComun.CapturaCentralizada.Complementos {
     public partial class ucDocumentosAdicionales : UserControl {
@@ -28,6 +31,8 @@ namespace FrmComun.CapturaCentralizada.Complementos {
             ConfiguracionDGV();
 
             btnAgregar.Click += (s, e) => AgregarClick?.Invoke(this, e);
+            dgvDocumentos.DataError += dgvDocumentos_DataError;
+            dgvDocumentos.CellValidating += dgvDocumentos_CellValidating;
         }
 
         private void ConfiguracionDGV() {
@@ -76,12 +81,48 @@ namespace FrmComun.CapturaCentralizada.Complementos {
                     HeaderText = "Fecha",
                     DataPropertyName = nameof(DocumentoAdicionalDto.Fecha),
                     FillWeight = 80,
+                    ValueType = typeof(DateTime),
                     DefaultCellStyle = new DataGridViewCellStyle {
                         Format = "yyyy/MM/dd",
                         Alignment = DataGridViewContentAlignment.MiddleCenter
 
                     }
                 });
+        }
+
+        public bool TryObtenerDocumentos(out List<DocumentoAdicionalDto> documentos, out string mensaje) {
+
+            documentos = new List<DocumentoAdicionalDto>();
+            mensaje = string.Empty;
+
+            // Confirma la edición de la celda actual.
+            if (!dgvDocumentos.EndEdit()) {
+                mensaje = "Debe corregir el valor que está editando.";
+                return false;
+            }
+
+            if (dgvDocumentos.DataSource is not List<DocumentoAdicionalDto> lista) {
+                mensaje = "No se encontraron documentos adicionales.";
+                return false;
+            }
+
+            foreach (var documento in lista) {
+
+                if (string.IsNullOrWhiteSpace(documento.ValorReferencia)) {
+                    mensaje = $"Debe capturar el valor de referencia del documento: {documento.TituloFolioDocumento}.";
+                    Mostrar.Mensaje("Valor de referencia requerido", mensaje);
+                    return false;
+                }
+
+                if (documento.Fecha.Date <= new DateTime(1900, 1, 1) || documento.Fecha.Date > DateTime.Today) {
+                    mensaje = $"Debe capturar una fecha válida para el documento: {documento.TituloFolioDocumento}.";
+                    Mostrar.Mensaje("Fecha inválida", mensaje);
+                    return false;
+                }
+            }
+
+            documentos = lista;
+            return true;
         }
 
         private void dgvDocumentos_CellContentClick(object sender, DataGridViewCellEventArgs e) {
@@ -94,8 +135,41 @@ namespace FrmComun.CapturaCentralizada.Complementos {
                 string tipoDocumento =
             row.Cells["TipoDocumento"].Value?.ToString() ?? "";
             }
-            // Activar tu panel de escaneo
-            // ucEscaneoDocumento...
+        }
+
+
+        private void dgvDocumentos_DataError(object? sender, DataGridViewDataErrorEventArgs e) {
+            Mostrar.Mensaje("Error de formato",
+                "Se ha producido un error de formato en la tabla de documentos. Por favor, verifique los datos y vuelva a intentarlo." +
+                $"\nError de formato en dgvDocumentos." +
+                $"\nFila: {e.RowIndex}, Columna: {e.ColumnIndex}." +
+                $"\nDetalle: {e.Exception}");
+
+            SivevLogger.Error(
+                $"Error de formato en dgvDocumentos. " +
+                $"Fila: {e.RowIndex}, Columna: {e.ColumnIndex}. " +
+                $"Detalle: {e.Exception}",
+                SivevOrigen.Captura
+            );
+
+            e.ThrowException = false;
+        }
+        private void dgvDocumentos_CellValidating(object? sender, DataGridViewCellValidatingEventArgs e) {
+
+            if (e.RowIndex < 0 ||
+                dgvDocumentos.Columns[e.ColumnIndex].Name != "Fecha")
+                return;
+
+            string valor = e.FormattedValue?.ToString()?.Trim() ?? string.Empty;
+
+            if (!DateTime.TryParseExact(valor,"yyyy/MM/dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime fecha) ||
+                fecha < new DateTime(1900, 1, 1) || fecha > DateTime.Today) {
+
+                dgvDocumentos.Rows[e.RowIndex].ErrorText =  "Ingrese una fecha válida entre 1900/01/01 y la fecha actual.";
+                e.Cancel = true;
+                return;
+            }
+            dgvDocumentos.Rows[e.RowIndex].ErrorText = string.Empty;
         }
     }
 }

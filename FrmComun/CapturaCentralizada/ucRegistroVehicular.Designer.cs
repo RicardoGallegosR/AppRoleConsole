@@ -48,6 +48,7 @@ namespace FrmComun.CapturaCentralizada {
             ucEscaneoDocumentos1 = new FrmComun.CapturaCentralizada.Complementos.ucEscaneoDocumentos();
             gbDocumentosAdicionales = new GroupBox();
             ucDocumentosAdicionales1 = new FrmComun.CapturaCentralizada.Complementos.ucDocumentosAdicionales();
+            lblInstrucciones = new Label();
             pnlHeader = new Panel();
             tlpHeader = new TableLayoutPanel();
             tlpPlacaHeader = new TableLayoutPanel();
@@ -228,10 +229,10 @@ namespace FrmComun.CapturaCentralizada {
             // tpTC
             // 
             tpTC.Controls.Add(tlpFila2);
-            tpTC.Location = new Point(4, 34);
+            tpTC.Location = new Point(4, 24);
             tpTC.Name = "tpTC";
             tpTC.Padding = new Padding(3);
-            tpTC.Size = new Size(1001, 568);
+            tpTC.Size = new Size(192, 72);
             tpTC.TabIndex = 0;
             tpTC.Text = "Tarjeta de Circulación";
             tpTC.UseVisualStyleBackColor = true;
@@ -248,7 +249,7 @@ namespace FrmComun.CapturaCentralizada {
             tlpFila2.RowCount = 2;
             tlpFila2.RowStyles.Add(new RowStyle(SizeType.Percent, 25F));
             tlpFila2.RowStyles.Add(new RowStyle(SizeType.Percent, 75F));
-            tlpFila2.Size = new Size(995, 562);
+            tlpFila2.Size = new Size(186, 66);
             tlpFila2.TabIndex = 0;
             // 
             // gbSeleccionVehicular
@@ -262,7 +263,7 @@ namespace FrmComun.CapturaCentralizada {
             gbSeleccionVehicular.Margin = new Padding(5);
             gbSeleccionVehicular.Name = "gbSeleccionVehicular";
             gbSeleccionVehicular.Padding = new Padding(10);
-            gbSeleccionVehicular.Size = new Size(985, 130);
+            gbSeleccionVehicular.Size = new Size(176, 6);
             gbSeleccionVehicular.TabIndex = 0;
             gbSeleccionVehicular.TabStop = false;
             gbSeleccionVehicular.Text = "SELECCION DE VEHICULO";
@@ -273,7 +274,7 @@ namespace FrmComun.CapturaCentralizada {
             ucSeleccionVehiculo1.Dock = DockStyle.Top;
             ucSeleccionVehiculo1.Location = new Point(10, 30);
             ucSeleccionVehiculo1.Name = "ucSeleccionVehiculo1";
-            ucSeleccionVehiculo1.Size = new Size(965, 191);
+            ucSeleccionVehiculo1.Size = new Size(156, 191);
             ucSeleccionVehiculo1.TabIndex = 0;
             // 
             // gbTarjetaCirculacion
@@ -283,11 +284,11 @@ namespace FrmComun.CapturaCentralizada {
             gbTarjetaCirculacion.Dock = DockStyle.Fill;
             gbTarjetaCirculacion.Font = new Font("Segoe UI", 11.25F, FontStyle.Bold | FontStyle.Italic);
             gbTarjetaCirculacion.ForeColor = Color.Crimson;
-            gbTarjetaCirculacion.Location = new Point(5, 145);
+            gbTarjetaCirculacion.Location = new Point(5, 21);
             gbTarjetaCirculacion.Margin = new Padding(5);
             gbTarjetaCirculacion.Name = "gbTarjetaCirculacion";
             gbTarjetaCirculacion.Padding = new Padding(10);
-            gbTarjetaCirculacion.Size = new Size(985, 412);
+            gbTarjetaCirculacion.Size = new Size(176, 40);
             gbTarjetaCirculacion.TabIndex = 0;
             gbTarjetaCirculacion.TabStop = false;
             gbTarjetaCirculacion.Text = "TARJETA DE CIRCULACIÓN";
@@ -297,7 +298,7 @@ namespace FrmComun.CapturaCentralizada {
             ucTarjetaCirculacion1.Dock = DockStyle.Fill;
             ucTarjetaCirculacion1.Location = new Point(10, 30);
             ucTarjetaCirculacion1.Name = "ucTarjetaCirculacion1";
-            ucTarjetaCirculacion1.Size = new Size(965, 372);
+            ucTarjetaCirculacion1.Size = new Size(156, 0);
             ucTarjetaCirculacion1.TabIndex = 0;
             // 
             // tpDocumentosAdicionales
@@ -357,6 +358,7 @@ namespace FrmComun.CapturaCentralizada {
             // 
             gbDocumentosAdicionales.BackColor = SystemColors.Window;
             gbDocumentosAdicionales.Controls.Add(ucDocumentosAdicionales1);
+            gbDocumentosAdicionales.Controls.Add(lblInstrucciones);
             gbDocumentosAdicionales.Dock = DockStyle.Fill;
             gbDocumentosAdicionales.Font = new Font("Segoe UI", 11.25F, FontStyle.Bold | FontStyle.Italic);
             gbDocumentosAdicionales.ForeColor = Color.Crimson;
@@ -372,10 +374,22 @@ namespace FrmComun.CapturaCentralizada {
             // ucDocumentosAdicionales1
             // 
             ucDocumentosAdicionales1.Dock = DockStyle.Fill;
-            ucDocumentosAdicionales1.Location = new Point(10, 30);
+            ucDocumentosAdicionales1.Location = new Point(10, 60);
             ucDocumentosAdicionales1.Name = "ucDocumentosAdicionales1";
-            ucDocumentosAdicionales1.Size = new Size(53, 16);
+            ucDocumentosAdicionales1.Size = new Size(53, 0);
             ucDocumentosAdicionales1.TabIndex = 0;
+            // 
+            // lblInstrucciones
+            // 
+            lblInstrucciones.Dock = DockStyle.Top;
+            lblInstrucciones.Font = new Font("Segoe UI", 11.25F, FontStyle.Bold, GraphicsUnit.Point, 0);
+            lblInstrucciones.ForeColor = Color.Black;
+            lblInstrucciones.Location = new Point(10, 30);
+            lblInstrucciones.Name = "lblInstrucciones";
+            lblInstrucciones.Size = new Size(53, 30);
+            lblInstrucciones.TabIndex = 0;
+            lblInstrucciones.Text = "Doble clic en cada celda para editar \"Valor de Referencia\" y \"Fecha\" con el formato YYYY/MM/DD de no tenerlo el programa no le dejara hacer algo adicional";
+            lblInstrucciones.TextAlign = ContentAlignment.MiddleLeft;
             // 
             // pnlHeader
             // 
@@ -571,5 +585,6 @@ namespace FrmComun.CapturaCentralizada {
         private Complementos.ucTarjetaCirculacion ucTarjetaCirculacion1;
         private Complementos.ucEscaneoDocumentos ucEscaneoDocumentos1;
         private Complementos.ucDocumentosAdicionales ucDocumentosAdicionales1;
+        private Label lblInstrucciones;
     }
 }

@@ -9,7 +9,6 @@ namespace SQLSIVEV.Comun.Servicios {
     public class VerificentroApiService {
         private readonly VerificentroApiConfig _config;
         private readonly HttpClient _client;
-        private const int MaxTimeouts = 24;
 
 
         public VerificentroApiService(VerificentroApiConfig config) {
@@ -49,35 +48,18 @@ namespace SQLSIVEV.Comun.Servicios {
             return contenido;
         }
 
-        private async Task<(string Contenido, short Status)> GetAsync(string endpoint,  CancellationToken ct = default) {
-
+        private async Task<(string Contenido, short Status)> GetAsync(string endpoint, CancellationToken ct = default) {
             string dnsUrl = $"http://{_config.DnsHost}{_config.Path}{endpoint}";
             string ipUrl = $"http://{_config.FallbackIp}{_config.Path}{endpoint}";
 
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(MaxTimeouts));
-
             try {
-                try {
-                    return await EjecutarGetAsync(dnsUrl, cts.Token);
-                } catch (HttpRequestException ex)
-                      when (ex.StatusCode == null && !cts.IsCancellationRequested) {
+                return await EjecutarGetAsync(dnsUrl, ct);
+            } catch (HttpRequestException ex) when (ex.StatusCode == null && !ct.IsCancellationRequested) {
 
-                    // Fallback únicamente por errores de transporte.
-                    return await EjecutarGetAsync(ipUrl, cts.Token);
-                }
-            } catch (OperationCanceledException)
-                  when (!ct.IsCancellationRequested && cts.IsCancellationRequested) {
-
-                SivevLogger.Error(
-                    $"Tiempo de espera agotado ({MaxTimeouts} segundos) al consultar Verificentro API. " +
-                    $"Endpoint: {endpoint}",
-                    SivevOrigen.WebServicesCaptura
-                );
-                throw new TimeoutException($"La consulta a Verificentro API superó el tiempo máximo de {MaxTimeouts} segundos.");
+                // Fallback únicamente por errores de transporte.
+                return await EjecutarGetAsync(ipUrl, ct);
             }
         }
-
         private async Task<(string Contenido, short Status)> EjecutarGetAsync(string url, CancellationToken ct) {
             using var response = await _client.GetAsync(url, ct);
 

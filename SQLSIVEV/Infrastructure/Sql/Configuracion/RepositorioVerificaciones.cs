@@ -30,6 +30,8 @@ namespace SQLSIVEV.Infrastructure.Sql.Configuracion {
             int numeroCentro = 0;
 
             foreach (var centro in centrosValidos) {
+                
+
                 ct.ThrowIfCancellationRequested();
 
                 int verificentroId = centro.VerificentroId;
@@ -44,72 +46,111 @@ namespace SQLSIVEV.Infrastructure.Sql.Configuracion {
                         SUM(CASE WHEN C.TipoId = 4 THEN 1 ELSE 0 END) AS CERO,
                         SUM(CASE WHEN C.TipoId = 5 THEN 1 ELSE 0 END) AS DB_CERO,
                         COUNT(*) AS Total
-                    FROM [{servidorVfc}].[SIVEV].[Certificados].[Certificados]
-                        AS C WITH (READUNCOMMITTED)
-                    INNER JOIN
-                        [{servidorVfc}].[SIVEV].[Verificentros].[Verificentros]
-                        AS VV WITH (READUNCOMMITTED)
-                            ON C.VerificentroId = VV.VerificentroId
+                    FROM {servidorVfc}.SIVEV.Certificados.Certificados C WITH (READUNCOMMITTED)
+                        JOIN {servidorVfc}.SIVEV.Verificentros.Verificentros VV WITH (READUNCOMMITTED) ON C.VerificentroId = VV.VerificentroId
                     WHERE C.EstatusId IN (8, 2, 6)
                       AND C.VigenciaId = @VigenciaId
+                      AND C.VerificentroId = @VerificentroId
                     GROUP BY VV.NombreDominio;
                  """;
+                
+                const int maxIntentos = 2;
 
                 try {
-                    using var cmd = conn.CreateCommand();
+                    for (int intento = 1; intento <= maxIntentos; intento++) {
+                        ct.ThrowIfCancellationRequested();
 
-                    cmd.CommandText = query;
-                    cmd.CommandType = CommandType.Text;
-                    cmd.CommandTimeout = 60;
+                        try {
+                            await ReconectarAsync(conn, ct);
 
-                    cmd.Parameters.Add("@VerificentroId", SqlDbType.Int).Value = verificentroId;
-                    cmd.Parameters.Add("@VigenciaId", SqlDbType.Int).Value = vigenciaId;
+                            using var cmd = conn.CreateCommand();
 
-                    bool encontroDatos = false;
+                            cmd.CommandText = query;
+                            cmd.CommandType = CommandType.Text;
+                            cmd.CommandTimeout = 60;
 
-                    await using (var reader =
-                        await cmd.ExecuteReaderAsync(ct)) {
-                        while (await reader.ReadAsync(ct)) {
-                            encontroDatos = true;
+                            cmd.Parameters.Add("@VerificentroId", SqlDbType.Int).Value = verificentroId;
+                            cmd.Parameters.Add("@VigenciaId", SqlDbType.Int).Value = vigenciaId;
+
+                            var filasCentro = new List<ResumenCertificadosCVEV>();
+
+                            await using (var reader = await cmd.ExecuteReaderAsync(ct)) {
+                                while (await reader.ReadAsync(ct)) {
+                                    filasCentro.Add(new ResumenCertificadosCVEV {
+                                        NombreDominio = reader["NombreDominio"] == DBNull.Value
+                                            ? centro.Verificentro
+                                            : Convert.ToString(reader["NombreDominio"]) ?? centro.Verificentro,
+                                        Rechazo = ObtenerInt(reader, "RECHAZO"),
+                                        Dos = ObtenerInt(reader, "DOS"),
+                                        Uno = ObtenerInt(reader, "UNO"),
+                                        Cero = ObtenerInt(reader, "CERO"),
+                                        DbCero = ObtenerInt(reader, "DB_CERO"),
+                                        Total = ObtenerInt(reader, "Total")
+                                    });
+                                }
+                            }
+
+                            if (filasCentro.Count == 0) {
+                                filasCentro.Add(new ResumenCertificadosCVEV {
+                                    NombreDominio = string.IsNullOrWhiteSpace(centro.Verificentro)
+                                        ? "DESCONOCIDO"
+                                        : centro.Verificentro
+                                });
+                            }
+
+                            resultados.AddRange(filasCentro);
+                            break;
+
+                        } catch (OperationCanceledException) {
+                            throw;
+
+                        } catch (Exception ex) when (ex is SqlException or InvalidOperationException && conn.State != ConnectionState.Open) {
+                            SivevLogger.Error(
+                                $"Conexión perdida consultando {servidorVfc}. " +
+                                $"Intento {intento}/{maxIntentos}. " +
+                                $"Estado={conn.State}. Error={ex}",
+                                SivevOrigen.Vicente
+                            );
+
+                            if (intento == maxIntentos)
+                                throw;
+
+                            await Task.Delay(100, ct);
+
+                        } catch (SqlException ex) {
+                            SivevLogger.Error(
+                                $"Error SQL consultando {servidorVfc}. " +
+                                $"Número={ex.Number}. " +
+                                $"Estado={conn.State}. Mensaje={ex.Message}",
+                                SivevOrigen.Vicente
+                            );
 
                             resultados.Add(new ResumenCertificadosCVEV {
-                                //VerificentroId = verificentroId,
-                                NombreDominio = reader["NombreDominio"] == DBNull.Value ? centro.Verificentro : Convert.ToString(reader["NombreDominio"]) ?? centro.Verificentro,
-                                Rechazo = ObtenerInt(reader, "RECHAZO"),
-                                Dos = ObtenerInt(reader, "DOS"),
-                                Uno = ObtenerInt(reader, "UNO"),
-                                Cero = ObtenerInt(reader, "CERO"),
-                                DbCero = ObtenerInt(reader, "DB_CERO"),
-                                Total = ObtenerInt(reader, "Total")
+                                NombreDominio = $"{centro.Verificentro} - ERROR"
                             });
+                            break;
                         }
                     }
-
-                    if (!encontroDatos) {
-                        resultados.Add(new ResumenCertificadosCVEV {
-                            //VerificentroId = verificentroId,
-                            NombreDominio = string.IsNullOrWhiteSpace(centro.Verificentro) ? "DESCONOCIDO" : centro.Verificentro
-                        });
-                    }
-                } catch (OperationCanceledException) {
-                    throw;
-                } catch (SqlException ex) {
-                    SivevLogger.Error($"Error consultando {servidorVfc}. " + $"Número={ex.Number}, Mensaje={ex.Message}", SivevOrigen.Vicente);
-                    resultados.Add(new ResumenCertificadosCVEV {
-                        //VerificentroId = verificentroId,
-                        NombreDominio = $"{centro.Verificentro} - ERROR"
-                    });
                 } finally {
                     numeroCentro++;
+
                     progreso?.Report(new ProgresoConsulta {
                         Actual = numeroCentro,
                         Total = centrosValidos.Count,
                         VerificentroId = verificentroId
                     });
                 }
-                await Task.Delay(250, ct);
+
+                await Task.Delay(100, ct);
             }
             return resultados;
+        }
+        private static async Task ReconectarAsync(SqlConnection conn,  CancellationToken ct) {
+            if (conn.State == ConnectionState.Open)
+                return;
+
+            conn.Close();
+            await conn.OpenAsync(ct);
         }
         private static int ObtenerInt(SqlDataReader reader, string columna) {
             int ordinal = reader.GetOrdinal(columna);
