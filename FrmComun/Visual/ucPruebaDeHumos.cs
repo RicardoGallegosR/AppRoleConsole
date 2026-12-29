@@ -1,21 +1,17 @@
-﻿using  FontAwesome.Sharp;
-using SQLSIVEV.Infrastructure.Services;
+﻿using System;
+using System.Collections.Generic;
+using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using FontAwesome.Sharp;
+using SQLSIVEV.Infrastructure.Services;
 
 namespace FrmComun.Visual {
     public partial class ucPruebaDeHumos : UserControl {
         public VisualRegistroWindows visual;
         private TaskCompletionSource<bool>? _tcsResultado;
 
-        private IconPictureBox _presentacion;
-        private Label _instrucciones;
-        private int _paso = 0;
-        private bool _presentacionTerminada;
-        private readonly List<(IconChar Icono, string Mensaje)> _pasos = new();
-
-        private readonly System.Windows.Forms.Timer _timerPresentacion = new() {
-            Interval = 1500
-        };
         // Presentación previa a la prueba. No mide el tiempo de la prueba real.
         private static readonly Color HumosAcento = Color.FromArgb(216, 15, 59);
         private static readonly Color HumosAcentoOscuro = Color.FromArgb(161, 21, 55);
@@ -48,37 +44,10 @@ namespace FrmComun.Visual {
 
         public ucPruebaDeHumos() {
             InitializeComponent();
-            Instrucciones();
+            InicializarPresentacionHumos();
         }
 
-        private void Instrucciones() {
-            _presentacion = new IconPictureBox {
-                Dock = DockStyle.Fill,
-                IconChar = IconChar.CarSide,
-                IconColor = Color.FromArgb(37, 99, 235),
-                SizeMode = PictureBoxSizeMode.Zoom
-            };
-
-            _instrucciones = new Label {
-                Dock = DockStyle.Bottom,
-                Height = 100,
-                TextAlign = ContentAlignment.MiddleCenter,
-                Font = new Font("Segoe UI", 14, FontStyle.Bold),
-                ForeColor = Color.Black,
-                AutoSize = false,
-                Text = "Inspección visual de humos"
-            };
-
-            pnlTrabajo.Controls.Add(_presentacion);
-            pnlTrabajo.Controls.Add(_instrucciones);
-
-            _timerPresentacion.Tick += TimerPresentacion_Tick;
-
-            Disposed += (_, _) => _timerPresentacion.Dispose();
-
-            btnComenzar.Enabled = false;
-        }
-        // Llamar tras InitializeComponent(), en lugar de Instrucciones().
+        // Única presentación: se inicializa después del Designer.
         private void InicializarPresentacionHumos() {
             if (_presentacionHumosInicializada)
                 return;
@@ -145,6 +114,7 @@ namespace FrmComun.Visual {
                     BackColor = HumosRosa,
                     IconColor = HumosAcentoOscuro,
                     IconChar = IconChar.Car,
+                    Size = new Size(100, 100),
                     SizeMode = PictureBoxSizeMode.CenterImage,
                     TabStop = false
                 };
@@ -154,8 +124,11 @@ namespace FrmComun.Visual {
 
                 // Icono proporcionado: nunca se extiende a toda la pantalla.
                 void CentrarIcono() {
-                    int lado = Math.Max(1, Math.Min(176,
-                        Math.Min(zonaIcono.ClientSize.Width, zonaIcono.ClientSize.Height) - 12));
+                    int disponible = Math.Min(zonaIcono.ClientSize.Width, zonaIcono.ClientSize.Height);
+                    if (disponible < 24)
+                        return;
+
+                    int lado = Math.Min(176, disponible - 12);
                     circulo.Size = new Size(lado, lado);
                     circulo.Location = new Point(
                         (zonaIcono.ClientSize.Width - lado) / 2,
@@ -208,6 +181,9 @@ namespace FrmComun.Visual {
                 btnComenzar.Font = new Font("Segoe UI", 12F, FontStyle.Bold);
                 btnComenzar.Cursor = Cursors.Hand;
                 btnComenzar.UseVisualStyleBackColor = false;
+                btnComenzar.Enabled = true;
+                btnComenzar.Focus();
+                btnComenzar.Select();
 
                 _timerPresentacionHumos.Tick += AvanzarPresentacionHumos;
                 Load += (_, _) => ActualizarTimerPresentacionHumos();
@@ -229,7 +205,13 @@ namespace FrmComun.Visual {
                 pnlTrabajo.ResumeLayout(true);
             }
         }
+        public Task<bool> EsperarResultadoAsync() {
+            _tcsResultado = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
 
+            return _tcsResultado.Task;
+        }
         private static Label CrearEtiquetaHumos(float puntos, FontStyle estilo, Color color) {
             return new Label {
                 Dock = DockStyle.Fill,
@@ -251,8 +233,7 @@ namespace FrmComun.Visual {
             _timerPresentacionHumos.Stop();
 
             _pasosPresentacionHumos = new List<PasoPresentacionHumos> {
-                new(IconChar.Car, "Inspección visual de humos",
-                    "Prepare el vehículo para efectuar la prueba.")
+                new(IconChar.Car, "Inspección visual de humos", "Prepare el vehículo para efectuar la prueba.")
             };
 
             if (tieneSbd != false) {
@@ -285,9 +266,7 @@ namespace FrmComun.Visual {
             if (!_presentacionHumosActiva || _pasosPresentacionHumos.Count == 0)
                 return;
 
-            _indicePresentacionHumos =
-                (_indicePresentacionHumos + 1) % _pasosPresentacionHumos.Count;
-
+            _indicePresentacionHumos = (_indicePresentacionHumos + 1) % _pasosPresentacionHumos.Count;
             MostrarPasoPresentacionHumos();
         }
 
@@ -340,16 +319,19 @@ namespace FrmComun.Visual {
             else
                 _timerPresentacionHumos.Stop();
         }
-
-        // Llamar al comenzar la prueba real, antes de la adquisición de datos.
         private void DetenerPresentacionHumos() {
             _presentacionHumosActiva = false;
             if (!_presentacionHumosDispuesta)
                 _timerPresentacionHumos.Stop();
         }
-
         private void btnComenzar_Click(object sender, EventArgs e) {
+            DetenerPresentacionHumos();
 
+            // TODO: iniciar aquí la prueba real.
+            // Mientras siga pendiente, conservar la presentación en funcionamiento.
+            // Al implementar la prueba, llamar a DetenerPresentacionHumos()
+            // antes de comenzar las lecturas.
+            // Notificar _tcsResultado.TrySetResult(true) solamente al finalizar.
         }
     }
 }
