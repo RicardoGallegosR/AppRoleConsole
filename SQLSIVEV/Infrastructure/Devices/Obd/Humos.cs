@@ -16,7 +16,8 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
     /// </summary>
     public sealed class Humos : IAsyncDisposable {
         public const int DuracionSegundos = 30;
-        public const int IntervaloMuestreoMs = 1000;
+        public const int IntervaloMuestreoMs = 500;
+        public const int MuestrasObjetivo = DuracionSegundos * 1000 / IntervaloMuestreoMs;
         public const short RpmMinima = 2250;
         public const short RpmMaxima = 2750;
 
@@ -57,7 +58,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                 || identificacion.StartsWith("OBDLink", StringComparison.OrdinalIgnoreCase);
         }
 
-        private (Elm327 Lector, string Puerto) AbrirLector( string? puertoConfigurado, IProgress<string>? progreso, CancellationToken ct) {
+        private (Elm327 Lector, string Puerto) AbrirLector(string? puertoConfigurado, IProgress<string>? progreso, CancellationToken ct) {
 
             // En producción se recomienda suministrar el COM del lector autorizado.
             // Si se especifica uno y falla, NO se usa otro puerto silenciosamente.
@@ -149,7 +150,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                     _elm = conexion.Lector;
                     var elm = conexion.Lector;
 
-                    SivevLogger.Information($"Humos. Lector detectado en {conexion.Puerto}.",SivevOrigen.LectorOBD);
+                    SivevLogger.Information($"Humos. Lector detectado en {conexion.Puerto}.", SivevOrigen.LectorOBD);
                     progreso?.Report("Inicializando lector SBD...");
                     Consultar(() => { elm.Initialize(showHeaders: false); return true; }, ct);
 
@@ -278,16 +279,18 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
 
         /// <summary>
         /// Ejecutar cuando comience la fase de medición, después de PrepararAsync.
-        /// Ventana fija de 30 segundos; intento de muestreo cada segundo.
+        /// Ventana fija de 30 segundos; objetivo de 2 muestras por segundo (60).
         /// No califica el resultado visual ni guarda en SQL.
         /// </summary>
-        public Task<LecturaHumosDto> SpSetHumosAsync(IProgress<string>? progreso = null, IProgress<int>? porcentaje = null, IProgress<short?>? rpmProgress = null, IProgress<decimal?>? batteryProgress = null, CancellationToken ct = default) {
+        public Task<LecturaHumosDto> SpSetHumosAsync(IProgress<string>? progreso = null, IProgress<int>? porcentaje = null, IProgress<short?>? rpmProgress = null, IProgress<decimal?>? batteryProgress = null, CancellationToken ct = default,
+            IProgress<long>? inicioMuestreo = null, IProgress<int>? muestrasProgress = null) {
             return EjecutarAsync(() => {
                 var elm = _elm ?? throw new InvalidOperationException("Primero ejecuta PrepararAsync.");
                 var dto = _lectura ?? throw new InvalidOperationException("No hay una lectura de humos preparada.");
 
                 try {
-                    TomarLecturas(elm, dto, progreso, porcentaje, rpmProgress, batteryProgress, ct);
+                    TomarLecturas(elm, dto, progreso, porcentaje, rpmProgress, batteryProgress,
+                        ct, inicioMuestreo, muestrasProgress);
                     return dto;
 
                 } catch (OperationCanceledException) {
@@ -304,47 +307,68 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
             }, ct);
         }
 
-        private static void TomarLecturas(Elm327 elm, LecturaHumosDto dto, IProgress<string>? progreso, IProgress<int>? porcentaje, IProgress<short?>? rpmProgress,IProgress<decimal?>? batteryProgress, CancellationToken ct) {
+        private static void TomarLecturas(Elm327 elm, LecturaHumosDto dto, IProgress<string>? progreso, IProgress<int>? porcentaje, IProgress<short?>? rpmProgress, IProgress<decimal?>? batteryProgress, CancellationToken ct,
+            IProgress<long>? inicioMuestreo, IProgress<int>? muestrasProgress) {
 
             const int duracionMs = DuracionSegundos * 1000;
             const int intervaloMs = IntervaloMuestreoMs;
 
             bool soportaRpm = SoportaRpm(dto);
-
             dto.Lecturas.Clear();
-            int sinVoltaje = 0, rpmValidas = 0, rpmEnRango = 0;
+
+            int intentos = 0, sinVoltaje = 0, rpmValidas = 0, rpmEnRango = 0;
+            int fueraVentana = 0;
+            long duracionAcumuladaMs = 0, cicloMaximoMs = 0;
 
             porcentaje?.Report(0);
-            progreso?.Report(soportaRpm ? "Iniciando lectura de RPM." : "RPM no disponible mediante OBD;");
+            muestrasProgress?.Report(0);
+            progreso?.Report(soportaRpm
+                ? "Iniciando lectura de RPM y voltaje (objetivo 2 Hz)."
+                : "RPM no disponible mediante OBD; se intentará obtener voltaje.");
 
             ct.ThrowIfCancellationRequested();
-            var cronometro = Stopwatch.StartNew();
 
-            while (cronometro.ElapsedMilliseconds < duracionMs) {
+            // Una sola referencia monotónica para el backend y el reloj del UserControl.
+            long marcaInicio = Stopwatch.GetTimestamp();
+            long TranscurridoMs() => (long)Stopwatch.GetElapsedTime(marcaInicio).TotalMilliseconds;
+            inicioMuestreo?.Report(marcaInicio);
+
+            while (TranscurridoMs() < duracionMs && intentos < MuestrasObjetivo) {
                 ct.ThrowIfCancellationRequested();
-                long inicioCiclo = cronometro.ElapsedMilliseconds;
+                long inicioCiclo = TranscurridoMs();
+                intentos++;
 
+                // El puerto es serial: no ejecutar 010C y ATRV simultáneamente.
                 short? rpm = soportaRpm ? Consultar(() => elm.ReadRpmShort(), ct) : null;
 
-                // No iniciar una segunda consulta si la ventana ya terminó.
-                if (cronometro.ElapsedMilliseconds >= duracionMs)
+                // No iniciar otra consulta después del plazo.
+                if (TranscurridoMs() >= duracionMs) {
+                    fueraVentana++;
                     break;
+                }
 
                 decimal? voltaje = Consultar(() => elm.ReadVoltageDecimal(), ct);
+                DateTime fechaLectura = DateTime.Now;
+                long finCiclo = TranscurridoMs();
 
-                // Un comando que finaliza fuera de la ventana no agrega una muestra.
-                if (cronometro.ElapsedMilliseconds >= duracionMs)
+                // Una respuesta tardía no se guarda como parte de los 30 segundos.
+                if (finCiclo >= duracionMs) {
+                    fueraVentana++;
                     break;
+                }
+
+                long duracionCiclo = finCiclo - inicioCiclo;
+                duracionAcumuladaMs += duracionCiclo;
+                cicloMaximoMs = Math.Max(cicloMaximoMs, duracionCiclo);
 
                 rpmProgress?.Report(rpm);
                 batteryProgress?.Report(voltaje);
 
-                // El DTO actual declara voltaje como decimal no nullable.
-                // No inventar 0 V: omitir del TVP una fila sin voltaje y dejar evidencia
-                // en el logger. RPM sí puede quedar en null cuando no se obtuvo.
+                // El DTO actual exige voltaje decimal. No inventar 0 V.
+                // RPM sí puede quedar null; nunca sustituir una muestra faltante.
                 if (voltaje.HasValue && voltaje.Value >= 0m && voltaje.Value <= 999.999m) {
                     dto.Lecturas.Add(new LecturaSbdDto {
-                        Fecha = DateTime.Now,
+                        Fecha = fechaLectura,
                         RPM = rpm,
                         voltaje = decimal.Round(voltaje.Value, 3)
                     });
@@ -354,29 +378,52 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                         if (RpmEnRango(rpm) == true)
                             rpmEnRango++;
                     }
+
+                    muestrasProgress?.Report(dto.Lecturas.Count);
                 } else {
                     sinVoltaje++;
-                    SivevLogger.Warning($"Humos. Muestra omitida por voltaje ausente o inválido. RPM: {rpm?.ToString() ?? "NULL"}.", SivevOrigen.Scanner);
+                    SivevLogger.Warning(
+                        $"Humos. Muestra omitida por voltaje ausente o inválido. RPM: {rpm?.ToString() ?? "NULL"}.",
+                        SivevOrigen.Humos);
                 }
 
-                porcentaje?.Report((int)Math.Min(99, cronometro.ElapsedMilliseconds * 100L / duracionMs));
+                porcentaje?.Report((int)Math.Min(99, TranscurridoMs() * 100L / duracionMs));
 
-                // No acumular retrasos ni inventar muestras perdidas:
-                // si un ciclo tardó más de un segundo, comenzar el siguiente.
+                // Frecuencia máxima objetivo: un nuevo intento cada 500 ms.
+                // Restar el tiempo de comunicación. Si tardó más de 500 ms, no
+                // lanzar comandos en paralelo ni acumular intentos pendientes.
                 long siguienteCiclo = Math.Min(duracionMs, inicioCiclo + intervaloMs);
-                int espera = (int)Math.Max(0, siguienteCiclo - cronometro.ElapsedMilliseconds);
+                int espera = (int)Math.Max(0, siguienteCiclo - TranscurridoMs());
 
                 if (espera > 0 && ct.WaitHandle.WaitOne(espera))
                     ct.ThrowIfCancellationRequested();
             }
 
+            // Aunque se alcancen los 60 intentos, respetar la ventana de 30 s.
+            int esperaFinal = (int)Math.Max(0, duracionMs - TranscurridoMs());
+            if (esperaFinal > 0 && ct.WaitHandle.WaitOne(esperaFinal))
+                ct.ThrowIfCancellationRequested();
+
             ct.ThrowIfCancellationRequested();
             porcentaje?.Report(100);
 
-            string resumen = $"Muestreo terminado. Filas: {dto.Lecturas.Count}; " +
-                $"RPM válidas registradas: {rpmValidas}; en rango: {rpmEnRango}; sin voltaje: {sinVoltaje}.";
+            int ciclosCompletos = intentos - fueraVentana;
+            double promedioMs = ciclosCompletos > 0
+                ? (double)duracionAcumuladaMs / ciclosCompletos
+                : 0;
+
+            string resumen = $"Muestreo terminado. Objetivo: {MuestrasObjetivo}; " +
+                $"intentos: {intentos}; filas: {dto.Lecturas.Count}; " +
+                $"RPM válidas registradas: {rpmValidas}; en rango: {rpmEnRango}; " +
+                $"sin voltaje: {sinVoltaje}; fuera de ventana: {fueraVentana}; " +
+                $"ciclo medio: {promedioMs:0} ms; máximo: {cicloMaximoMs} ms.";
 
             SivevLogger.Information($"Humos. {resumen}", SivevOrigen.Humos);
+
+            if (dto.Lecturas.Count < MuestrasObjetivo)
+                SivevLogger.Warning(
+                    $"Humos. Se obtuvieron {dto.Lecturas.Count} de {MuestrasObjetivo} muestras objetivo; revisar tiempos y respuestas del lector.",
+                    SivevOrigen.Humos);
 
             if (dto.Lecturas.Count == 0 || (soportaRpm && rpmValidas == 0))
                 SivevLogger.Warning("Humos. No hay evidencia suficiente de lectura; revisar antes de calificar.", SivevOrigen.Humos);

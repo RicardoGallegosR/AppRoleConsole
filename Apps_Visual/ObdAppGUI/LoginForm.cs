@@ -687,6 +687,58 @@ namespace Apps_Visual.ObdAppGUI {
         #endregion
 
         #region Prueba Humos
+        private async Task<bool> RegistrarHumosAsync(LecturaHumosDto lectura, Guid accesoId) {
+            if (accesoId == Guid.Empty || lectura.EstacionId == Guid.Empty || lectura.VerificacionId == Guid.Empty)
+                throw new InvalidOperationException("Falta identificar el acceso, la estación o la verificación.");
+
+            var opciones = Enum.GetValues<ColorHumo>().ToDictionary(
+                color => new TaskDialogButton(color == ColorHumo.Ninguno ? "Sin humo" : $"Humo {color.ToString().ToLowerInvariant()}"),
+                color => color);
+            var pagina = new TaskDialogPage {
+                Caption = "Prueba de humos",
+                Heading = "¿Qué observó durante la prueba?",
+                Text = "Seleccione una opción para guardar la medición.",
+                AllowCancel = true
+            };
+            foreach (var boton in opciones.Keys)
+                pagina.Buttons.Add(boton);
+            pagina.Buttons.Add(TaskDialogButton.Cancel);
+            pagina.DefaultButton = TaskDialogButton.Cancel;
+
+            while (!IsDisposed && !Disposing) {
+                var respuesta = TaskDialog.ShowDialog(this, pagina);
+                if (!opciones.TryGetValue(respuesta, out var color)) {
+                    if (MessageBox.Show(this, "¿Descartar la medición sin guardarla?", "Prueba de humos",
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+                        return false;
+                    continue;
+                }
+
+                lectura.ColorHumo = color;
+                lectura.TieneHumo = color != ColorHumo.Ninguno;
+                try {
+                    var v = Visual_Core;
+                    await using var conn = SqlConnectionFactory.Create(server: v.dvar1, db: v.dvar2,
+                        user: v.dvar3, pass: v.dvar4, appName: v.dvar5);
+                    await conn.OpenAsync();
+                    using var scope = new AppRoleScope(conn, role: v.dvar17, password: v.dvar16.ToString().ToUpper());
+                    var resultado = await new SivevRepository().SpAppCapturaInspeccionHumosSBDSetAsync(conn, accesoId, lectura);
+                    if (resultado.MensajeId != 0 || resultado.ResultadoId < 0 || resultado.Data is null)
+                        throw new InvalidOperationException($"MensajeId={resultado.MensajeId}, ResultadoId={resultado.ResultadoId}, Id={resultado.Data}");
+
+                    SivevLogger.Information($"Prueba de humos guardada. LecturaId={resultado.Data}", SivevOrigen.Humos);
+                    return true;
+                } catch (Exception ex) {
+                    SivevLogger.Error($"Error al guardar la prueba de humos: {ex}");
+                    if (IsDisposed || Disposing)
+                        return false;
+                    MessageBox.Show(this, "No se pudo confirmar el guardado. Verifique el registro antes de volver a enviarlo. La medición se conserva.",
+                        "Prueba de humos", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            return false;
+        }
+
         private async Task<bool> PruebaHumosPanel(bool? tieneSbd = null) {
             MostrarFlujoVisual();
             Visual_Core.dvar29 = _versionTexto;
@@ -707,7 +759,10 @@ namespace Apps_Visual.ObdAppGUI {
                 MostrarContenidoFlujo(humos);
                 humos.BringToFront();
 
-                return await tareaResultado;
+                if (!await tareaResultado || humos.ResultadoHumos is not { } lectura)
+                    return false;
+
+                return await RegistrarHumosAsync(lectura, Visual_Core.dvar20);
 
             } catch (Exception ex) {
                 SivevLogger.Error($"Error en PruebaHumosPanel: {ex}");
@@ -882,6 +937,7 @@ namespace Apps_Visual.ObdAppGUI {
                 SivevLogger.Information("Redirigiendo a prueba de humos.", SivevOrigen.Visual);
 
                 await PruebaHumosPanel();
+                pnlHome();
             } else {
                 pnlHome();
             }

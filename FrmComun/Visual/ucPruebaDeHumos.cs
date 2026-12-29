@@ -1,4 +1,15 @@
-﻿using FontAwesome.Sharp;
+﻿using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using FontAwesome.Sharp;
+using SQLSIVEV.Infrastructure.Services;
+using LecturaHumosModelo = SQLSIVEV.Domain.Models.LecturaHumosDto;
+using LectorHumos = SQLSIVEV.Infrastructure.Devices.Obd.Humos;
 using LiveChartsCore;
 using LiveChartsCore.Defaults;
 using LiveChartsCore.Measure;
@@ -8,15 +19,6 @@ using LiveChartsCore.SkiaSharpView.Painting;
 using LiveChartsCore.SkiaSharpView.VisualElements;
 using LiveChartsCore.SkiaSharpView.WinForms;
 using SkiaSharp;
-using SQLSIVEV.Infrastructure.Services;
-using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Threading;
-using System.Threading.Tasks;
-using System.Windows.Forms;
 
 namespace FrmComun.Visual {
     public partial class ucPruebaDeHumos : UserControl {
@@ -242,6 +244,7 @@ namespace FrmComun.Visual {
                 return;
 
             _timerPresentacionHumos.Stop();
+            _tieneSbdConfigurado = tieneSbd;
 
             _pasosPresentacionHumos = new List<PasoPresentacionHumos> {
                 new(IconChar.Car, "Inspección visual de humos",
@@ -343,15 +346,16 @@ namespace FrmComun.Visual {
 
         #region Cuenta regresiva y medición de humos
 
-        private const int RpmMinHumos = 2250;
-        private const int RpmMaxHumos = 2750;
+        private const int RpmMinHumos = LectorHumos.RpmMinima;
+        private const int RpmMaxHumos = LectorHumos.RpmMaxima;
         private const int RpmEscalaHumos = 4500;
-        private const int SegundosPruebaHumos = 30;
+        private const int SegundosPruebaHumos = LectorHumos.DuracionSegundos;
         private static readonly Color HumosVerde = Color.FromArgb(22, 140, 94);
         private static readonly Color HumosAmbar = Color.FromArgb(176, 112, 24);
 
         private enum EtapaHumos {
             Presentacion,
+            PreparacionLector,
             CuentaRegresiva,
             Medicion,
             Finalizando,
@@ -361,11 +365,15 @@ namespace FrmComun.Visual {
 
         private EtapaHumos _etapaHumos = EtapaHumos.Presentacion;
         private CancellationTokenSource? _ctsMedicionHumos;
-        private Stopwatch? _relojMedicionHumos;
+        private long? _inicioMedicionHumos;
+        private bool? _tieneSbdConfigurado;
+        private bool _manualHumos;
+        private decimal? _ultimoVoltajeHumos;
+        private int _muestrasHumos;
+        private Label? _lblDatosSbdHumos;
         private PieChart? _gaugeMedicionHumos;
         private NeedleVisual? _agujaMedicionHumos;
         private AngularTicksVisual? _marcasMedicionHumos;
-        private bool _agujaMedicionVisible;
         private long? _ultimaLecturaRpm;
         private bool _recibioRpmHumos;
         private Label? _lblTituloMedicionHumos;
@@ -375,10 +383,15 @@ namespace FrmComun.Visual {
         private Label? _lblAvanceHumos;
         private BarraTiempoHumos? _barraTiempoHumos;
 
-        // Enlazar aquí la adquisición SBD real. Se ejecutará fuera del hilo UI.
-        // El lector debe estar preparado y respetar el CancellationToken.
-        // No abrir/cerrar el puerto para cada lectura.
-        public Func<IProgress<int?>, CancellationToken, Task>? LeerRpmHumosAsync { get; set; }
+        // Configurar desde el catálogo de lectores autorizados de la estación.
+        // Si no se proporcionan, la clase Humos intentará detectar el COM e
+        // informará que no tiene Guid de catálogo; no equivale a autenticación.
+        public Guid LectorSbdIdConfigurado { get; set; }
+        public string? PuertoSbdConfigurado { get; set; }
+
+        // Se asigna únicamente al concluir el muestreo (o el flujo visual sin SBD).
+        // El resultado de humo/color todavía se captura antes del guardado SQL.
+        public LecturaHumosModelo? ResultadoHumos { get; private set; }
 
         // Punto de conexión con el futuro formulario de color de humo.
         // No equivale a aprobar ni guardar la prueba.
@@ -386,6 +399,7 @@ namespace FrmComun.Visual {
 
         private async void btnComenzar_Click(object sender, EventArgs e) {
             switch (_etapaHumos) {
+                case EtapaHumos.PreparacionLector:
                 case EtapaHumos.CuentaRegresiva:
                 case EtapaHumos.Medicion:
                     btnComenzar.Enabled = false;
@@ -394,8 +408,10 @@ namespace FrmComun.Visual {
                 case EtapaHumos.Finalizando:
                     return;
                 case EtapaHumos.TiempoConcluido:
+                    btnComenzar.Enabled = false;
+                    _tcsResultado?.TrySetResult(ResultadoHumos is not null);
+                    return;
                 case EtapaHumos.Interrumpida:
-                    // Salida sin almacenar resultados (mientras falta el cuestionario).
                     _tcsResultado?.TrySetResult(false);
                     return;
                 default:
@@ -406,27 +422,72 @@ namespace FrmComun.Visual {
 
         private async Task EjecutarMedicionHumosAsync() {
             DetenerPresentacionHumos();
-            _etapaHumos = EtapaHumos.CuentaRegresiva;
+            _etapaHumos = EtapaHumos.PreparacionLector;
             btnComenzar.Text = "Cancelar";
             btnComenzar.Enabled = true;
+
+            ResultadoHumos = null;
+            _inicioMedicionHumos = null;
+            _ultimaLecturaRpm = null;
+            _recibioRpmHumos = false;
+            _ultimoVoltajeHumos = null;
+            _muestrasHumos = 0;
+            _manualHumos = _tieneSbdConfigurado == false;
 
             using var cts = new CancellationTokenSource();
             _ctsMedicionHumos = cts;
             var ct = cts.Token;
 
-            CancellationTokenSource? ctsLectura = null;
-            Task? tareaLectura = null;
+            LectorHumos? lector = null;
+            Task<LecturaHumosModelo>? tareaLectura = null;
             bool tiempoCompleto = false;
             string? error = null;
 
             try {
-                // 3, 2, 1. Task.Delay no bloquea el hilo de WinForms.
+                if (visual is null)
+                    throw new InvalidOperationException("No hay una verificación activa.");
+
+                Guid estacionId = visual.dvar15;
+                Guid verificacionId = visual.dvar21;
+                if (estacionId == Guid.Empty || verificacionId == Guid.Empty)
+                    throw new InvalidOperationException("Estación o verificación inválida.");
+
+                // Un vehículo confirmado sin SBD puede realizar la inspección visual.
+                // Un fallo de conexión NO se convierte automáticamente en 'sin SBD'.
+                if (!_manualHumos) {
+                    var lblPreparacion = MostrarPreparacionLectorHumos();
+                    var progresoPreparacion = new Progress<string>(mensaje => {
+                        if (_etapaHumos == EtapaHumos.PreparacionLector &&
+                            !IsDisposed && !Disposing && !lblPreparacion.IsDisposed)
+                            lblPreparacion.Text = mensaje;
+                    });
+
+                    lector = new LectorHumos();
+
+                    // Conservar el mismo COM abierto durante identificación y muestreo.
+                    LecturaHumosModelo preparado = await lector.PrepararAsync(
+                        estacionId: estacionId,
+                        verificacionId: verificacionId,
+                        lectorSbdId: LectorSbdIdConfigurado,
+                        puerto: PuertoSbdConfigurado,
+                        progreso: progresoPreparacion,
+                        ct: ct);
+
+                    ct.ThrowIfCancellationRequested();
+
+                    if (!preparado.TieneSBD)
+                        throw new InvalidOperationException(
+                            "El vehículo no respondió válidamente a 0100. Revise la conexión SBD. " +
+                            "No se puede afirmar que carece de SBD solo por falta de respuesta.");
+                }
+
+                // Cuenta regresiva únicamente después de preparar la sesión.
+                _etapaHumos = EtapaHumos.CuentaRegresiva;
                 var lblCuenta = MostrarCuentaRegresivaHumos();
                 var relojCuenta = Stopwatch.StartNew();
 
                 while (relojCuenta.Elapsed.TotalSeconds < 3) {
                     ct.ThrowIfCancellationRequested();
-
                     int restante = Math.Clamp(
                         (int)Math.Ceiling(3 - relojCuenta.Elapsed.TotalSeconds), 1, 3);
                     lblCuenta.Text = restante.ToString();
@@ -434,76 +495,122 @@ namespace FrmComun.Visual {
                 }
 
                 ct.ThrowIfCancellationRequested();
-
-                // Al terminar la cuenta se sustituye toda la vista de trabajo.
                 CrearVistaMedicionHumos();
                 _etapaHumos = EtapaHumos.Medicion;
-                _ultimaLecturaRpm = null;
-                _recibioRpmHumos = false;
-
-                // El reloj comienza al mostrar la vista de medición, NO al dar clic.
-                _relojMedicionHumos = Stopwatch.StartNew();
                 MostrarTiempoHumos(0);
 
-                // Progress<T> se crea en UI: las actualizaciones del gauge son seguras.
-                if (LeerRpmHumosAsync is { } fuenteRpm) {
-                    ctsLectura = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    ctsLectura.CancelAfter(TimeSpan.FromSeconds(SegundosPruebaHumos));
+                if (_manualHumos) {
+                    // Sin SBD confirmado: cronómetro visual, sin inventar lecturas.
+                    IniciarRelojMedicionHumos(Stopwatch.GetTimestamp());
+                    while (TranscurridoMedicionHumos() < SegundosPruebaHumos) {
+                        ct.ThrowIfCancellationRequested();
+                        MostrarTiempoHumos(TranscurridoMedicionHumos());
+                        await Task.Delay(50, ct);
+                    }
 
-                    var ctLectura = ctsLectura.Token;
-                    var progresoRpm = new Progress<int?>(ActualizarRpmHumos);
-                    tareaLectura = Task.Run(() => fuenteRpm(progresoRpm, ctLectura), ctLectura);
-                }
-
-                while (_relojMedicionHumos.Elapsed.TotalSeconds < SegundosPruebaHumos) {
                     ct.ThrowIfCancellationRequested();
-                    MostrarTiempoHumos(_relojMedicionHumos.Elapsed.TotalSeconds);
+                    ResultadoHumos = new LecturaHumosModelo {
+                        EstacionId = estacionId,
+                        VerificacionId = verificacionId,
+                        TieneSBD = false
+                    };
+                    tiempoCompleto = true;
+                } else {
+                    // Progress<T> se crea en WinForms. El backend ejecuta el COM
+                    // en su propio hilo, sin acceso directo a los controles.
+                    var inicioMuestreo = new Progress<long>(IniciarRelojMedicionHumos);
+                    var rpmProgress = new Progress<short?>(rpm => ActualizarRpmHumos(rpm));
+                    var batteryProgress = new Progress<decimal?>(ActualizarVoltajeHumos);
+                    var muestrasProgress = new Progress<int>(ActualizarMuestrasHumos);
 
-                    // Una última lectura antigua no se presenta como RPM actuales.
-                    if (_ultimaLecturaRpm is long marca &&
-                        Stopwatch.GetElapsedTime(marca).TotalSeconds > 3) {
-                        MostrarRpmNoDisponible("Sin lectura reciente");
+                    // No aplicar CancelAfter(30 s): Humos controla su propia ventana,
+                    // descarta respuestas tardías y devuelve el DTO al terminar.
+                    tareaLectura = lector!.SpSetHumosAsync(
+                        rpmProgress: rpmProgress,
+                        batteryProgress: batteryProgress,
+                        ct: ct,
+                        inicioMuestreo: inicioMuestreo,
+                        muestrasProgress: muestrasProgress);
+
+                    while (!tareaLectura.IsCompleted) {
+                        if (ct.IsCancellationRequested || IsDisposed || Disposing) {
+                            _etapaHumos = EtapaHumos.Finalizando;
+                            if (!IsDisposed && !Disposing) {
+                                MostrarFinTiempoHumos(false, null);
+                                btnComenzar.Text = "Finalizando...";
+                                btnComenzar.Enabled = false;
+                            }
+                            break; // Esperar el comando pendiente, sin cerrar COM concurrentemente.
+                        }
+
+                        if (_inicioMedicionHumos.HasValue) {
+                            double segundos = TranscurridoMedicionHumos();
+                            MostrarTiempoHumos(segundos);
+
+                            if (segundos >= SegundosPruebaHumos) {
+                                _etapaHumos = EtapaHumos.Finalizando;
+                                MostrarFinTiempoHumos(true, null);
+                                btnComenzar.Text = "Finalizando...";
+                                btnComenzar.Enabled = false;
+                                break;
+                            }
+
+                            // No dejar visible una lectura antigua como valor actual.
+                            if (_ultimaLecturaRpm is long marca &&
+                                Stopwatch.GetElapsedTime(marca).TotalSeconds > 3)
+                                MostrarRpmNoDisponible("Sin lectura reciente");
+                        }
+
+                        await Task.Delay(50);
                     }
 
-                    if (tareaLectura?.IsFaulted == true) {
-                        MostrarRpmNoDisponible("Error de lectura SBD");
-                    }
+                    // El objeto contiene la identidad y exclusivamente las muestras reales.
+                    // La tarea puede finalizar ligeramente después del cronómetro si hay I/O.
+                    LecturaHumosModelo resultado = await tareaLectura;
+                    ct.ThrowIfCancellationRequested();
 
-                    await Task.Delay(50, ct);
+                    ResultadoHumos = resultado;
+                    _muestrasHumos = resultado.Lecturas.Count;
+                    if (_muestrasHumos > 0)
+                        _ultimoVoltajeHumos = resultado.Lecturas[_muestrasHumos - 1].voltaje;
+
+                    tiempoCompleto = true;
                 }
 
-                ct.ThrowIfCancellationRequested();
-
-                tiempoCompleto = true;
                 MostrarTiempoHumos(SegundosPruebaHumos);
-                _relojMedicionHumos.Stop();
             } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
-                // Cancelación explícita o cierre del control; no es aprobación.
+                tiempoCompleto = false;
+                ResultadoHumos = null;
+                // Cancelar no es concluir ni aprobar.
             } catch (Exception ex) {
+                tiempoCompleto = false;
+                ResultadoHumos = null;
                 error = ex.Message;
             } finally {
                 _etapaHumos = EtapaHumos.Finalizando;
-                _relojMedicionHumos?.Stop();
 
-                // Mostrar el fin de la ventana temporal inmediatamente.
-                // El lector puede necesitar unos instantes para terminar su I/O.
-                if (!IsDisposed && !Disposing) {
-                    MostrarFinTiempoHumos(tiempoCompleto, error);
-                    btnComenzar.Text = "Finalizando...";
-                    btnComenzar.Enabled = false;
-                }
-
-                if (ctsLectura is not null) {
+                // Si ocurrió una excepción de interfaz durante el sondeo,
+                // cancelar y observar la tarea antes de disponer el puerto.
+                if (tareaLectura is not null && !tareaLectura.IsCompleted) {
                     try {
-                        ctsLectura.Cancel();
-                        if (tareaLectura is not null)
-                            await tareaLectura;
-                    } catch (OperationCanceledException) when (ctsLectura.IsCancellationRequested) {
-                        // Final normal de la adquisición tras 30 s o cancelación.
+                        cts.Cancel();
+                        await tareaLectura;
+                    } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
                     } catch (Exception ex) {
                         error ??= ex.Message;
-                    } finally {
-                        ctsLectura.Dispose();
+                    }
+                } else if (tareaLectura?.IsFaulted == true) {
+                    // Observar excepciones incluso si falló la actualización de UI.
+                    _ = tareaLectura.Exception;
+                }
+
+                if (lector is not null) {
+                    try {
+                        await lector.DisposeAsync();
+                    } catch (Exception ex) {
+                        error ??= ex.Message;
+                        tiempoCompleto = false;
+                        ResultadoHumos = null;
                     }
                 }
 
@@ -514,15 +621,76 @@ namespace FrmComun.Visual {
 
                 if (!IsDisposed && !Disposing) {
                     MostrarFinTiempoHumos(tiempoCompleto, error);
-                    // Por ahora esta salida no guarda ni determina un resultado.
-                    // Más adelante será reemplazada por la captura de humo/color.
-                    btnComenzar.Text = "Salir sin guardar";
+                    ActualizarDatosHumos(final: true);
+
+                    btnComenzar.Text = tiempoCompleto ? "Registrar resultado" : "Salir sin guardar";
                     btnComenzar.Enabled = true;
 
-                    if (tiempoCompleto)
+                    if (tiempoCompleto && ResultadoHumos is not null)
                         TiempoHumosConcluido?.Invoke(this, EventArgs.Empty);
                 }
             }
+        }
+
+        private Label MostrarPreparacionLectorHumos() {
+            LimpiarPanelTrabajoHumos();
+
+            var vista = CrearTarjetaMedicionHumos(2, new[] { 45F, 55F });
+            var titulo = CrearEtiquetaHumos(23F, FontStyle.Bold, HumosAcentoOscuro);
+            titulo.Text = "Preparando lector SBD";
+            var estado = CrearEtiquetaHumos(15F, FontStyle.Regular, HumosSecundario);
+            estado.Text = "Identificando lector y vehículo. Espere antes de acelerar.";
+
+            vista.Controls.Add(titulo, 0, 0);
+            vista.Controls.Add(estado, 0, 1);
+            pnlTrabajo.Controls.Add(vista);
+            vista.BringToFront();
+            return estado;
+        }
+
+        private double TranscurridoMedicionHumos() =>
+            _inicioMedicionHumos is long marca
+                ? Stopwatch.GetElapsedTime(marca).TotalSeconds
+                : 0;
+
+        private void IniciarRelojMedicionHumos(long marcaInicio) {
+            if (IsDisposed || Disposing || _etapaHumos != EtapaHumos.Medicion)
+                return;
+
+            // La marca corresponde al Stopwatch del backend, no al momento de
+            // recepción de Progress<T> en el hilo de WinForms.
+            _inicioMedicionHumos = marcaInicio;
+            if (_lblTituloMedicionHumos is not null)
+                _lblTituloMedicionHumos.Text = "¡TIEMPO!  Mantenga 2,500 RPM";
+
+            MostrarTiempoHumos(TranscurridoMedicionHumos());
+        }
+
+        private void ActualizarVoltajeHumos(decimal? voltaje) {
+            if (IsDisposed || Disposing || _etapaHumos != EtapaHumos.Medicion)
+                return;
+
+            _ultimoVoltajeHumos = voltaje.HasValue && voltaje.Value >= 0m && voltaje.Value <= 999.999m
+                ? voltaje
+                : null;
+            ActualizarDatosHumos();
+        }
+
+        private void ActualizarMuestrasHumos(int cantidad) {
+            if (IsDisposed || Disposing || _etapaHumos != EtapaHumos.Medicion)
+                return;
+
+            _muestrasHumos = cantidad;
+            ActualizarDatosHumos();
+        }
+
+        private void ActualizarDatosHumos(bool final = false) {
+            if (IsDisposed || Disposing || _lblDatosSbdHumos is null || _lblDatosSbdHumos.IsDisposed)
+                return;
+
+            _lblDatosSbdHumos.Text = _manualHumos
+                ? "Prueba visual sin SBD"
+                : $"Muestras: {_muestrasHumos} / {LectorHumos.MuestrasObjetivo}";
         }
 
         private void LimpiarPanelTrabajoHumos() {
@@ -604,7 +772,7 @@ namespace FrmComun.Visual {
 
             _lblTituloMedicionHumos = CrearEtiquetaHumos(23F, FontStyle.Bold, HumosTexto);
             _lblTituloMedicionHumos.BackColor = HumosFondo;
-            _lblTituloMedicionHumos.Text = "¡TIEMPO!  Mantenga 2,500 RPM";
+            _lblTituloMedicionHumos.Text = "Preparando medición...";
             vista.Controls.Add(_lblTituloMedicionHumos, 0, 0);
             vista.SetColumnSpan(_lblTituloMedicionHumos, 2);
 
@@ -632,21 +800,20 @@ namespace FrmComun.Visual {
                         serie => ConfigurarSeccionHumos(serie, new SKColor(22, 140, 94))),
                     new GaugeItem(RpmEscalaHumos - RpmMaxHumos,
                         serie => ConfigurarSeccionHumos(serie, new SKColor(216, 15, 59)))),
-                // No colocar una aguja ficticia en cero si no hay datos.
-                VisualElements = [_marcasMedicionHumos],
+                // LiveChartsCore 2.0.5: crear las marcas y la aguja una sola vez.
+                VisualElements = [_marcasMedicionHumos, _agujaMedicionHumos],
                 InitialRotation = -225,
                 MaxAngle = 270,
                 MinValue = 0,
                 MaxValue = RpmEscalaHumos,
                 LegendPosition = LegendPosition.Hidden
             };
-            _agujaMedicionVisible = false;
 
             _lblRpmMedicionHumos = CrearEtiquetaHumos(30F, FontStyle.Bold, HumosTexto);
             _lblRpmMedicionHumos.Text = "— RPM";
             _lblEstadoRpmHumos = CrearEtiquetaHumos(12F, FontStyle.Bold, HumosSecundario);
-            _lblEstadoRpmHumos.Text = LeerRpmHumosAsync is null
-                ? "Sin fuente de RPM configurada"
+            _lblEstadoRpmHumos.Text = _manualHumos
+                ? "Sin SBD · inspección visual"
                 : "Esperando lectura SBD";
 
             tarjetaRpm.Controls.Add(lblTituloRpm, 0, 0);
@@ -656,7 +823,7 @@ namespace FrmComun.Visual {
             vista.Controls.Add(tarjetaRpm, 0, 1);
 
             // Tarjeta derecha: reloj y rango objetivo.
-            var tarjetaTiempo = CrearTarjetaMedicionHumos(4, new[] { 15F, 39F, 27F, 19F });
+            var tarjetaTiempo = CrearTarjetaMedicionHumos(5, new[] { 13F, 34F, 20F, 15F, 18F });
 
             var encabezado = CrearEtiquetaHumos(13F, FontStyle.Bold, HumosSecundario);
             encabezado.Text = "TIEMPO RESTANTE";
@@ -672,6 +839,10 @@ namespace FrmComun.Visual {
             tarjetaTiempo.Controls.Add(_lblTiempoHumos, 0, 1);
             tarjetaTiempo.Controls.Add(objetivo, 0, 2);
             tarjetaTiempo.Controls.Add(tolerancia, 0, 3);
+            _lblDatosSbdHumos = CrearEtiquetaHumos(13F, FontStyle.Bold, HumosSecundario);
+            tarjetaTiempo.Controls.Add(_lblDatosSbdHumos, 0, 4);
+            ActualizarDatosHumos();
+
             vista.Controls.Add(tarjetaTiempo, 1, 1);
 
             // Barra de progreso segmentada: 30 segmentos de un segundo.
@@ -719,8 +890,8 @@ namespace FrmComun.Visual {
         // Se invoca en el hilo UI a través de Progress<int?>.
         private void ActualizarRpmHumos(int? rpm) {
             if (IsDisposed || Disposing || _etapaHumos != EtapaHumos.Medicion ||
-                _relojMedicionHumos is null ||
-                _relojMedicionHumos.Elapsed.TotalSeconds >= SegundosPruebaHumos)
+                !_inicioMedicionHumos.HasValue ||
+                TranscurridoMedicionHumos() >= SegundosPruebaHumos)
                 return;
 
             if (!rpm.HasValue || rpm.Value < 0) {
@@ -738,10 +909,6 @@ namespace FrmComun.Visual {
 
             // Solo se limita la aguja a la escala gráfica; el valor real NO se recorta.
             _agujaMedicionHumos.Value = Math.Clamp(rpm.Value, 0, RpmEscalaHumos);
-            if (!_agujaMedicionVisible) {
-                _gaugeMedicionHumos.VisualElements = [_marcasMedicionHumos, _agujaMedicionHumos];
-                _agujaMedicionVisible = true;
-            }
 
             _lblRpmMedicionHumos.Text = $"{rpm.Value:N0} RPM";
             if (rpm.Value < RpmMinHumos) {
@@ -759,11 +926,9 @@ namespace FrmComun.Visual {
         private void MostrarRpmNoDisponible(string mensaje) {
             _ultimaLecturaRpm = null;
 
-            if (_gaugeMedicionHumos is not null && _marcasMedicionHumos is not null &&
-                _agujaMedicionVisible) {
-                _gaugeMedicionHumos.VisualElements = [_marcasMedicionHumos];
-                _agujaMedicionVisible = false;
-            }
+            // La aguja en reposo NO representa una lectura; la etiqueta muestra —.
+            if (_agujaMedicionHumos is not null)
+                _agujaMedicionHumos.Value = 0;
 
             if (_lblRpmMedicionHumos is not null)
                 _lblRpmMedicionHumos.Text = "— RPM";
@@ -809,9 +974,25 @@ namespace FrmComun.Visual {
 
             // Al terminar no se muestra la última lectura como si continuara siendo actual.
             _lblTituloMedicionHumos.Text = titulo;
-            MostrarRpmNoDisponible(!string.IsNullOrEmpty(error)
-                ? $"Lectura SBD: {error}"
-                : (_recibioRpmHumos ? "Adquisición finalizada" : "Sin lecturas SBD recibidas"));
+            string estado;
+            if (!string.IsNullOrEmpty(error)) {
+                estado = $"Lectura SBD: {error}";
+            } else if (_manualHumos) {
+                estado = "Prueba visual sin SBD";
+            } else if (_etapaHumos == EtapaHumos.Finalizando && ResultadoHumos is null) {
+                estado = "Finalizando lectura SBD...";
+            } else if (ResultadoHumos is not null) {
+                int validas = 0;
+                foreach (var lectura in ResultadoHumos.Lecturas)
+                    if (lectura.RPM.HasValue)
+                        validas++;
+
+                estado = $"RPM válidas registradas: {validas} / {ResultadoHumos.Lecturas.Count}";
+            } else {
+                estado = _recibioRpmHumos ? "Muestreo interrumpido" : "Sin lecturas SBD recibidas";
+            }
+
+            MostrarRpmNoDisponible(estado);
 
             if (completo)
                 MostrarTiempoHumos(SegundosPruebaHumos);
