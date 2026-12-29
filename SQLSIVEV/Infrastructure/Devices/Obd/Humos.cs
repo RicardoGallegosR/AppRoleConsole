@@ -34,10 +34,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         private Elm327? _elm;
         private LecturaHumosDto? _lectura;
 
-        public Humos(IObdLogger? logger = null,
-                     int baud = 38400,
-                     int readTimeoutMs = 6000,
-                     int writeTimeoutMs = 1200) {
+        public Humos(IObdLogger? logger = null, int baud = 38400, int readTimeoutMs = 6000, int writeTimeoutMs = 1200) {
             _logger = logger;
             _baud = baud;
             _readTimeoutMs = readTimeoutMs;
@@ -60,10 +57,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                 || identificacion.StartsWith("OBDLink", StringComparison.OrdinalIgnoreCase);
         }
 
-        private (Elm327 Lector, string Puerto) AbrirLector(
-            string? puertoConfigurado,
-            IProgress<string>? progreso,
-            CancellationToken ct) {
+        private (Elm327 Lector, string Puerto) AbrirLector( string? puertoConfigurado, IProgress<string>? progreso, CancellationToken ct) {
 
             // En producción se recomienda suministrar el COM del lector autorizado.
             // Si se especifica uno y falla, NO se usa otro puerto silenciosamente.
@@ -80,12 +74,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                 ct.ThrowIfCancellationRequested();
                 progreso?.Report($"Buscando lector SBD en {puerto}...");
 
-                var elm = new Elm327(
-                    portName: puerto,
-                    baud: _baud,
-                    readTimeoutMs: _readTimeoutMs,
-                    writeTimeoutMs: _writeTimeoutMs,
-                    logger: _logger);
+                var elm = new Elm327(portName: puerto, baud: _baud,readTimeoutMs: _readTimeoutMs,writeTimeoutMs: _writeTimeoutMs, logger: _logger);
 
                 bool conservar = false;
 
@@ -115,7 +104,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
 
                 } catch (Exception ex) {
                     errores.Add($"{puerto}: {ex.Message}");
-                    SivevLogger.Warning($"Humos. Falló puerto {puerto}: {ex.Message}");
+                    SivevLogger.Warning($"Humos. Falló puerto {puerto}: {ex.Message}", SivevOrigen.LectorOBD);
 
                 } finally {
                     if (!conservar)
@@ -137,13 +126,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         /// Llamar ANTES de iniciar el cronómetro de muestreo.
         /// El Guid del lector debe provenir del catálogo de equipos autorizados.
         /// </summary>
-        public Task<LecturaHumosDto> PrepararAsync(
-            Guid estacionId,
-            Guid verificacionId,
-            Guid lectorSbdId,
-            string? puerto = null,
-            IProgress<string>? progreso = null,
-            CancellationToken ct = default) {
+        public Task<LecturaHumosDto> PrepararAsync(Guid estacionId, Guid verificacionId, Guid lectorSbdId, string? puerto = null, IProgress<string>? progreso = null, CancellationToken ct = default) {
 
             return EjecutarAsync(() => {
                 if (_elm != null)
@@ -166,7 +149,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                     _elm = conexion.Lector;
                     var elm = conexion.Lector;
 
-                    SivevLogger.Information($"Humos. Lector detectado en {conexion.Puerto}.");
+                    SivevLogger.Information($"Humos. Lector detectado en {conexion.Puerto}.",SivevOrigen.LectorOBD);
                     progreso?.Report("Inicializando lector SBD...");
                     Consultar(() => { elm.Initialize(showHeaders: false); return true; }, ct);
 
@@ -177,9 +160,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                     // Dejar el formato listo para las lecturas posteriores de RPM.
                     string headers = Consultar(() => elm.ExecRaw("ATH0", 1500), ct);
 
-                    if (!headers.Split(new[] { '\r', '\n', '>' },
-                            StringSplitOptions.RemoveEmptyEntries)
-                        .Any(s => s.Trim().Equals("OK", StringComparison.OrdinalIgnoreCase))) {
+                    if (!headers.Split(new[] { '\r', '\n', '>' }, StringSplitOptions.RemoveEmptyEntries).Any(s => s.Trim().Equals("OK", StringComparison.OrdinalIgnoreCase))) {
                         throw new InvalidOperationException("El lector no confirmó ATH0.");
                     }
 
@@ -197,30 +178,20 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
 
                 } catch (Exception ex) {
                     CerrarSesion();
-                    SivevLogger.Error($"Humos. Error preparando la prueba: {ex.Message}");
+                    SivevLogger.Error($"Humos. Error preparando la prueba: {ex.Message}", SivevOrigen.LectorOBD);
                     throw;
                 }
             }, ct);
         }
 
-        private static void LeerIdentificacionLector(
-            Elm327 elm,
-            LecturaHumosDto dto,
-            IProgress<string>? progreso,
-            CancellationToken ct) {
-
+        private static void LeerIdentificacionLector(Elm327 elm, LecturaHumosDto dto, IProgress<string>? progreso, CancellationToken ct) {
             progreso?.Report("Identificando lector y firmware...");
-
             dto.FirmwareLector = Consultar(() => elm.ReadAdapterFirmware(), ct) ?? string.Empty;
-
             if (string.IsNullOrWhiteSpace(dto.FirmwareLector))
                 throw new InvalidOperationException("No se pudo identificar el firmware del lector.");
 
             bool esStn = dto.FirmwareLector.StartsWith("STN", StringComparison.OrdinalIgnoreCase);
-
-            dto.LectorSBD = (esStn
-                    ? Consultar(() => elm.ReadAdapterHardwareId(), ct)
-                    : null)
+            dto.LectorSBD = (esStn ? Consultar(() => elm.ReadAdapterHardwareId(), ct) : null)
                 ?? Consultar(() => elm.ReadAdapterDescription(), ct)
                 ?? dto.FirmwareLector;
 
@@ -239,11 +210,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                 SivevLogger.Warning("Humos. No se obtuvo un número de serie de fábrica del lector.");
         }
 
-        private static void LeerIdentificacionVehiculo(
-            Elm327 elm,
-            LecturaHumosDto dto,
-            IProgress<string>? progreso,
-            CancellationToken ct) {
+        private static void LeerIdentificacionVehiculo(Elm327 elm, LecturaHumosDto dto, IProgress<string>? progreso, CancellationToken ct) {
 
             progreso?.Report("Identificando protocolo y PIDs soportados...");
 
@@ -259,7 +226,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
             var protocolo = Consultar(() => elm.ReadProtocolInfo(), ct);
             dto.ProtocoloOBD = protocolo?.Codigo;
 
-            SivevLogger.Information($"Humos. Protocolo OBD: {protocolo?.CodigoRaw ?? "No determinado"}.");
+            SivevLogger.Information($"Humos. Protocolo OBD: {protocolo?.CodigoRaw ?? "No determinado"}.", SivevOrigen.LectorOBD);
 
             if (Elm327.IsPidSupported(dto.PID0100, 0x20, 0x01) == true)
                 dto.PID0120 = Consultar(() => elm.ReadSupportedPidsMask("0120"), ct);
@@ -296,19 +263,12 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         /// Lectura en vivo previa a la prueba. No se agrega a dto.Lecturas.
         /// Detener el sondeo y esperar su conclusión antes de SpSetHumosAsync.
         /// </summary>
-        public Task<(short? RPM, decimal? Voltaje)> LeerActualAsync(
-            CancellationToken ct = default) {
-
+        public Task<(short? RPM, decimal? Voltaje)> LeerActualAsync(CancellationToken ct = default) {
             return EjecutarAsync(() => {
                 var elm = _elm ?? throw new InvalidOperationException("Primero ejecuta PrepararAsync.");
                 var dto = _lectura ?? throw new InvalidOperationException("No hay una sesión preparada.");
-
-                short? rpm = SoportaRpm(dto)
-                    ? Consultar(() => elm.ReadRpmShort(), ct)
-                    : null;
-
+                short? rpm = SoportaRpm(dto) ? Consultar(() => elm.ReadRpmShort(), ct) : null;
                 decimal? voltaje = Consultar(() => elm.ReadVoltageDecimal(), ct);
-
                 return (RPM: rpm, Voltaje: voltaje);
             }, ct);
         }
@@ -321,13 +281,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         /// Ventana fija de 30 segundos; intento de muestreo cada segundo.
         /// No califica el resultado visual ni guarda en SQL.
         /// </summary>
-        public Task<LecturaHumosDto> SpSetHumosAsync(
-            IProgress<string>? progreso = null,
-            IProgress<int>? porcentaje = null,
-            IProgress<short?>? rpmProgress = null,
-            IProgress<decimal?>? batteryProgress = null,
-            CancellationToken ct = default) {
-
+        public Task<LecturaHumosDto> SpSetHumosAsync(IProgress<string>? progreso = null, IProgress<int>? porcentaje = null, IProgress<short?>? rpmProgress = null, IProgress<decimal?>? batteryProgress = null, CancellationToken ct = default) {
             return EjecutarAsync(() => {
                 var elm = _elm ?? throw new InvalidOperationException("Primero ejecuta PrepararAsync.");
                 var dto = _lectura ?? throw new InvalidOperationException("No hay una lectura de humos preparada.");
@@ -337,11 +291,11 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                     return dto;
 
                 } catch (OperationCanceledException) {
-                    SivevLogger.Warning("Humos. Muestreo cancelado; no se debe tratar como prueba completa.");
+                    SivevLogger.Warning("Humos. Muestreo cancelado; no se debe tratar como prueba completa.", SivevOrigen.Humos);
                     throw;
 
                 } catch (Exception ex) {
-                    SivevLogger.Error($"Humos. Error durante el muestreo: {ex.Message}");
+                    SivevLogger.Error($"Humos. Error durante el muestreo: {ex.Message}", SivevOrigen.Humos);
                     throw;
 
                 } finally {
@@ -350,14 +304,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
             }, ct);
         }
 
-        private static void TomarLecturas(
-            Elm327 elm,
-            LecturaHumosDto dto,
-            IProgress<string>? progreso,
-            IProgress<int>? porcentaje,
-            IProgress<short?>? rpmProgress,
-            IProgress<decimal?>? batteryProgress,
-            CancellationToken ct) {
+        private static void TomarLecturas(Elm327 elm, LecturaHumosDto dto, IProgress<string>? progreso, IProgress<int>? porcentaje, IProgress<short?>? rpmProgress,IProgress<decimal?>? batteryProgress, CancellationToken ct) {
 
             const int duracionMs = DuracionSegundos * 1000;
             const int intervaloMs = IntervaloMuestreoMs;
@@ -368,9 +315,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
             int sinVoltaje = 0, rpmValidas = 0, rpmEnRango = 0;
 
             porcentaje?.Report(0);
-            progreso?.Report(soportaRpm
-                ? "Iniciando lectura de RPM y voltaje."
-                : "RPM no disponible mediante OBD; se registrará el voltaje disponible.");
+            progreso?.Report(soportaRpm ? "Iniciando lectura de RPM." : "RPM no disponible mediante OBD;");
 
             ct.ThrowIfCancellationRequested();
             var cronometro = Stopwatch.StartNew();
@@ -379,9 +324,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                 ct.ThrowIfCancellationRequested();
                 long inicioCiclo = cronometro.ElapsedMilliseconds;
 
-                short? rpm = soportaRpm
-                    ? Consultar(() => elm.ReadRpmShort(), ct)
-                    : null;
+                short? rpm = soportaRpm ? Consultar(() => elm.ReadRpmShort(), ct) : null;
 
                 // No iniciar una segunda consulta si la ventana ya terminó.
                 if (cronometro.ElapsedMilliseconds >= duracionMs)
@@ -413,11 +356,10 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                     }
                 } else {
                     sinVoltaje++;
-                    SivevLogger.Warning($"Humos. Muestra omitida por voltaje ausente o inválido. RPM: {rpm?.ToString() ?? "NULL"}.");
+                    SivevLogger.Warning($"Humos. Muestra omitida por voltaje ausente o inválido. RPM: {rpm?.ToString() ?? "NULL"}.", SivevOrigen.Scanner);
                 }
 
-                porcentaje?.Report((int)Math.Min(99,
-                    cronometro.ElapsedMilliseconds * 100L / duracionMs));
+                porcentaje?.Report((int)Math.Min(99, cronometro.ElapsedMilliseconds * 100L / duracionMs));
 
                 // No acumular retrasos ni inventar muestras perdidas:
                 // si un ciclo tardó más de un segundo, comenzar el siguiente.
@@ -434,10 +376,10 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
             string resumen = $"Muestreo terminado. Filas: {dto.Lecturas.Count}; " +
                 $"RPM válidas registradas: {rpmValidas}; en rango: {rpmEnRango}; sin voltaje: {sinVoltaje}.";
 
-            SivevLogger.Information($"Humos. {resumen}");
+            SivevLogger.Information($"Humos. {resumen}", SivevOrigen.Humos);
 
             if (dto.Lecturas.Count == 0 || (soportaRpm && rpmValidas == 0))
-                SivevLogger.Warning("Humos. No hay evidencia suficiente de lectura; revisar antes de calificar.");
+                SivevLogger.Warning("Humos. No hay evidencia suficiente de lectura; revisar antes de calificar.", SivevOrigen.Humos);
 
             progreso?.Report(resumen);
         }
