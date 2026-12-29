@@ -39,7 +39,7 @@ namespace Apps_Visual.ObdAppGUI.Views {
         private Size _formSizeInicial;
         private float _fontSizeInicial;
         public VisualRegistroWindows _Visual;
-
+        public int? ResultadoObdId { get; private set; }
         private RBGR randy;
         private InspeccionObd2Set R;
         private TaskCompletionSource<bool>? _tcsResultado;
@@ -203,9 +203,21 @@ namespace Apps_Visual.ObdAppGUI.Views {
                     lblReporte.Text = "Agarrando señal ...";
                     var MesajeSQL = await repo.MensajeIdSQL(connApp, "RSet",  resultado.MensajeId, ct:ct);
                     var respuestaOBD = await repo.SpAppDatosVehiculoObdNewGetSetAsync(connApp, visual, ct);
-                    
+
+                    string titulo = "";
+                    if (respuestaOBD.ResultadoObdId == 3) {
+                        titulo = "Espere en la estación para realizar prueba de humos";
+                    } else if (respuestaOBD.ResultadoObdId == 7) {
+                        titulo = "AVANCE EL VEHICULO AL ÁREA DE PRUEBA";
+                    } else if (respuestaOBD.ResultadoObdId == 4) {
+                        titulo = "AVANCE EL VEHICULO AL ÁREA DE RESULTADOS";
+                    }else {
+                        titulo = MesajeSQL.Mensaje;
+                    }
+
+
                     var resultadoOBDII = new ResultadoOBDII {
-                        Titulo = $"{MesajeSQL.Mensaje}",
+                        Titulo = $"{titulo}",
                         Marca = respuestaOBD.Marca,
                         SubMarca = respuestaOBD.SubMarca,
                         Modelo = respuestaOBD.Modelo,
@@ -213,13 +225,22 @@ namespace Apps_Visual.ObdAppGUI.Views {
                         DTCPendiente = respuestaOBD.DTCPendiente,
                         Protocolo = respuestaOBD.Protocolo,
                         MensajeId = respuestaOBD.MensajeId,
-                        Resultado = respuestaOBD.Resultado
+                        Resultado = respuestaOBD.Resultado,
+                        ResultadoObdId = respuestaOBD.ResultadoObdId
                     };
-                    Mostrar.Mensaje("", $"Mensaje: {respuestaOBD.MensajeId}, Resultado: {respuestaOBD.Resultado}");
+                    ResultadoObdId = respuestaOBD.ResultadoObdId;
+
+                    SivevLogger.Information(
+                        $"SQL OBD: Resultado={respuestaOBD.Resultado} | " +
+                        $"ResultadoObdId={ResultadoObdId} | " +
+                        $"MensajeId={respuestaOBD.MensajeId}",
+                        SivevOrigen.Visual
+                    );
+
                     Mostrar.MensajesResultadoOBDII(this, resultadoOBDII);
+                    bool notificado = _tcsResultado?.TrySetResult(true) ?? false;
+                    SivevLogger.Information($"Resultado OBD notificado: {notificado}",SivevOrigen.Visual);
 
-
-                    _tcsResultado?.TrySetResult(true);
                     return;
                 } catch(SqlException ex) {
                     foreach (SqlError error in ex.Errors) {
@@ -255,7 +276,9 @@ namespace Apps_Visual.ObdAppGUI.Views {
         }
         #endregion
         public Task<bool> EsperarResultadoAsync() {
-            _tcsResultado = new TaskCompletionSource<bool>();
+            _tcsResultado = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
             return _tcsResultado.Task;
         }
         #region INSERTAR EN LA BDD

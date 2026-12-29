@@ -104,7 +104,80 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                 RtsEnable = false,
             };
         }
+        public string? ReadAdapterElmVersion(int timeoutMs = 3000)
+            => ReadAdapterText("ATI", timeoutMs);
 
+        // STI: firmware STN real si está disponible; ATI para los ELM.
+        public string? ReadAdapterFirmware(int timeoutMs = 3000, bool tryStn = true) {
+            if (tryStn) {
+                string? stn = ReadAdapterText("STI", timeoutMs);
+                if (stn != null && Regex.IsMatch(stn, @"^STN\s*\d+\b",
+                                                       RegexOptions.IgnoreCase))
+                    return stn;
+            }
+
+            return ReadAdapterElmVersion(timeoutMs);
+        }
+
+        // AT@1: descripción que declara el adaptador.
+        // Puede ser genérica ("OBDII to RS232 Interpreter").
+        public string? ReadAdapterDescription(int timeoutMs = 3000)
+            => ReadAdapterText("AT@1", timeoutMs);
+
+        // AT@2: identificador programado, NO necesariamente número de serie.
+        public string? ReadAdapterIdentifier(int timeoutMs = 3000)
+            => ReadAdapterText("AT@2", timeoutMs);
+
+        // STDI: identificación de hardware, en adaptadores STN compatibles.
+        public string? ReadAdapterHardwareId(int timeoutMs = 3000)
+            => ReadAdapterText("STDI", timeoutMs);
+
+        // STSN: serie de fábrica de adaptadores STN/OBDLink compatibles.
+        // En ELM genérico o con respuesta inválida se devuelve null.
+        public string? ReadAdapterSerialNumber(int timeoutMs = 3000) {
+            string? serial = ReadAdapterText("STSN", timeoutMs);
+
+            return serial != null && Regex.IsMatch(serial, @"^[0-9]{12}$")
+                ? serial
+                : null;
+        }
+
+        // ATDPN: consulta el código hexadecimal del protocolo.
+        // A6 => automático, protocolo 6; AA => automático, protocolo 10.
+        // A (un solo carácter) => protocolo 10 seleccionado manualmente.
+        // 0 / A0 no representan un protocolo determinado.
+        // Consultar después de recibir una respuesta válida a 0100.
+        public (string CodigoRaw, byte? Codigo, bool Automatico)? ReadProtocolInfo(
+            int timeoutMs = 3000) {
+
+            foreach (string line in ResponseLines(ExecRaw("ATDPN", timeoutMs), "ATDPN")) {
+                string raw = Regex.Replace(line, @"\s+", "").ToUpperInvariant();
+
+                if (!Regex.IsMatch(raw, @"^(?:A)?[0-9A-C]$"))
+                    continue;
+
+                bool automatico = raw.Length == 2;
+                byte codigo = Convert.ToByte(raw[raw.Length - 1].ToString(), 16);
+
+                return (raw, codigo == 0 ? (byte?)null : codigo, automatico);
+            }
+
+            return null;
+        }
+        public byte[]? ReadSupportedPidsMask(string cmd, int timeoutMs = 3000) {
+            if (cmd == null || !Regex.IsMatch(cmd, @"^(?:01|09)[0-9A-Fa-f]{2}$") ||
+                Convert.ToInt32(cmd.Substring(2), 16) % 0x20 != 0)
+                throw new ArgumentException("Se requiere un bloque de PIDs soportados de modo 01 o 09.", nameof(cmd));
+
+            var abcd = ReadPidABCD(cmd, timeoutMs);
+            if (!abcd.HasValue)
+                return null;
+
+            return new byte[] {
+                (byte)abcd.Value.A, (byte)abcd.Value.B,
+                (byte)abcd.Value.C, (byte)abcd.Value.D
+            };
+        }
         public static string[] GetPorts() => SerialPort.GetPortNames()
             .OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToArray();
 
@@ -1866,10 +1939,58 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
             double tempC = raw / 10.0 - 40.0;
             return (short)Math.Round(tempC);
         }
+
+        // ===== Identificación del lector OBD (ELM327 / STN) =====
+        // Los comandos AT/ST consultan el adaptador, no el vehículo.
+
+        private static IEnumerable<string> ResponseLines(string response, string command) {
+            string echo = Regex.Replace(command, @"\s+", "").ToUpperInvariant();
+
+            foreach (string raw in response.Split(new[] { '\r', '\n', '>' },
+                                                   StringSplitOptions.RemoveEmptyEntries)) {
+                string line = raw.Trim();
+                if (line.Length == 0 ||
+                    Regex.Replace(line, @"\s+", "").ToUpperInvariant() == echo)
+                    continue;
+
+                yield return line;
+            }
+        }
+        public static bool? IsPidSupported(byte[]? mask, int pid, int startPid) {
+            int index = pid - startPid;
+
+            if (index < 0 || index >= 32)
+                throw new ArgumentOutOfRangeException(nameof(pid), "PID fuera del bloque.");
+
+            if (mask == null)
+                return null;
+
+            if (mask.Length != 4)
+                throw new ArgumentException("La máscara debe contener cuatro bytes.", nameof(mask));
+
+            return (mask[index / 8] & (0x80 >> (index % 8))) != 0;
+        }
+
+        private string? ReadAdapterText(string command, int timeoutMs = 3000) {
+            foreach (string line in ResponseLines(ExecRaw(command, timeoutMs), command)) {
+                if (Regex.IsMatch(line,
+                    @"^(?:\?|OK|NO DATA|STOPPED|ERROR|BUS ERROR|CAN ERROR|BUFFER FULL|DATA ERROR|UNABLE TO CONNECT|SEARCHING\.*|BUS INIT.*|LV RESET|ACT ALERT|NOT SUPPORTED|UNKNOWN COMMAND)$",
+                    RegexOptions.IgnoreCase))
+                    continue;
+
+                return line;
+            }
+
+            return null;
+        }
+
         public short? EGT_B1S1() => ReadEgt("0178", 1);
         public short? EGT_B1S2() => ReadEgt("0178", 2);
         public short? EGT_B2S1() => ReadEgt("0179", 1);
         public short? EGT_B2S2() => ReadEgt("0179", 2);
 
     }
+
+
+
 }

@@ -81,7 +81,8 @@ namespace Apps_Regedit.Views.Verificentros {
                     dvar8 = regedit.LeerShort("OpcionMenuId"),
                     dvar15 = regedit.LeerGuid("EstacionId"),
                     dvar10 = regedit.LeerString("UsuarioLinea"),
-                    dvar11 = regedit.LeerString("Ip")
+                    dvar11 = regedit.LeerString("Ip"),
+                    dvar30 = regedit.LeerString("Centro")
                 };
                 
                 CargarValoresFormulario(visual);

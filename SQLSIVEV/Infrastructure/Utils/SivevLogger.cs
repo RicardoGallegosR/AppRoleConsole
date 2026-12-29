@@ -15,6 +15,8 @@ namespace SQLSIVEV.Infrastructure.Utils {
         public const string Vicente = "VICENTE";
         public const string LoginCredencial = "LOGIN-CREDENCIAL";
         public const string General = "SIVEV-GENERAL";
+        public const string LectorOBD = "LECTOR-OBD";
+        public const string ConexionSQL = "CONEXION-SQL";
 
         public static readonly IReadOnlyList<string> Todos = new[] {
             Visual,
@@ -28,7 +30,9 @@ namespace SQLSIVEV.Infrastructure.Utils {
             LoginCredencial,
             WebServicesCaptura,
             General,
-            Scanner
+            Scanner,
+            ConexionSQL
+
         };
     }
 

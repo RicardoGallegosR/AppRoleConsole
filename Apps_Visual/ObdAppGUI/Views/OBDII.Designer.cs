@@ -24,9 +24,9 @@
         /// </summary>
         private void InitializeComponent() {
             pnlPrincipal = new Panel();
+            lblReporte = new Label();
             tableLayoutPanel1 = new TableLayoutPanel();
             pnlResumen = new Panel();
-            lblReporte = new Label();
             tableLayoutPanel2 = new TableLayoutPanel();
             _lblDTCPendientes = new Label();
             _lblDTCConfirmados = new Label();
@@ -79,6 +79,16 @@
             pnlPrincipal.Size = new Size(863, 531);
             pnlPrincipal.TabIndex = 0;
             // 
+            // lblReporte
+            // 
+            lblReporte.Dock = DockStyle.Fill;
+            lblReporte.Font = new Font("Segoe UI", 20F);
+            lblReporte.Location = new Point(0, 100);
+            lblReporte.Name = "lblReporte";
+            lblReporte.Size = new Size(863, 114);
+            lblReporte.TabIndex = 0;
+            lblReporte.Text = "Conecte el escaner SBD en el vehículo.\r\nUna vez conectado presiona el botón conectar. :D\r\n";
+            // 
             // tableLayoutPanel1
             // 
             tableLayoutPanel1.ColumnCount = 2;
@@ -109,16 +119,6 @@
             pnlResumen.Size = new Size(426, 140);
             pnlResumen.TabIndex = 0;
             pnlResumen.Visible = false;
-            // 
-            // lblReporte
-            // 
-            lblReporte.Dock = DockStyle.Fill;
-            lblReporte.Font = new Font("Segoe UI", 20F);
-            lblReporte.Location = new Point(0, 100);
-            lblReporte.Name = "lblReporte";
-            lblReporte.Size = new Size(863, 114);
-            lblReporte.TabIndex = 0;
-            lblReporte.Text = "Conecte el escaner SBD en el vehículo.\r\nUna vez conectado presiona el botón conectar. :D\r\n";
             // 
             // tableLayoutPanel2
             // 
@@ -388,6 +388,7 @@
             // splitContainer1
             // 
             splitContainer1.Dock = DockStyle.Fill;
+            splitContainer1.IsSplitterFixed = true;
             splitContainer1.Location = new Point(0, 0);
             splitContainer1.Name = "splitContainer1";
             // 
@@ -400,7 +401,9 @@
             splitContainer1.Panel2.Controls.Add(btnConectar);
             splitContainer1.Size = new Size(863, 100);
             splitContainer1.SplitterDistance = 692;
+            splitContainer1.SplitterWidth = 1;
             splitContainer1.TabIndex = 0;
+            splitContainer1.TabStop = false;
             // 
             // lblLecturaOBD
             // 
@@ -422,7 +425,7 @@
             btnConectar.ForeColor = Color.Crimson;
             btnConectar.Location = new Point(0, 0);
             btnConectar.Name = "btnConectar";
-            btnConectar.Size = new Size(167, 100);
+            btnConectar.Size = new Size(170, 100);
             btnConectar.TabIndex = 0;
             btnConectar.Text = "C O N E C T A R";
             btnConectar.UseVisualStyleBackColor = true;

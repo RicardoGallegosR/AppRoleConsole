@@ -2197,11 +2197,11 @@ namespace SQLSIVEV.Infrastructure.Sql {
 
         public async Task<SpAppDatosVehiculoObdNewSet> SpAppDatosVehiculoObdNewGetSetAsync(SqlConnection connApp, VisualRegistroWindows V, CancellationToken ct = default) {
             if (connApp is null) {
-                SivevLogger.Error($"SpAppDatosVehiculoObdNewGetSetAsync: connApp is null");
+                SivevLogger.Error($"SpAppDatosVehiculoObdNewGetSetAsync: connApp is null",SivevOrigen.ConexionSQL);
                 throw new ArgumentNullException(nameof(connApp));
             }
             if (connApp.State != ConnectionState.Open) {
-                SivevLogger.Error($"SpAppDatosVehiculoObdNewGetSetAsync: connApp is not open");
+                SivevLogger.Error($"SpAppDatosVehiculoObdNewGetSetAsync: connApp is not open", SivevOrigen.ConexionSQL);
                 throw new InvalidOperationException("La conexión SQL debe estar abierta y enrolada al AppRole.");
             }
             var resultado = new SpAppDatosVehiculoObdNewSet();
@@ -2236,13 +2236,14 @@ namespace SQLSIVEV.Infrastructure.Sql {
                     resultado.DTCConfirmado = ObtenerString(reader, "CodigoError");
                     resultado.DTCPendiente = ObtenerString(reader, "CodigoErrorPendientes");
                     resultado.Protocolo = ObtenerString(reader, "ProtocoloObd");
+                    resultado.ResultadoObdId = reader["ResultadoObdId"] == DBNull.Value ? (byte)0 : Convert.ToByte(reader["ResultadoObdId"]);
                 }
             }
             resultado.MensajeId = pMensajeId.Value == DBNull.Value ? 0 : Convert.ToInt32(pMensajeId.Value);
             resultado.Resultado = pResultado.Value == DBNull.Value ? 0 : Convert.ToInt32(pResultado.Value);
             int codigoRetorno = pReturn.Value == DBNull.Value? 0 : Convert.ToInt32(pReturn.Value);
             if (codigoRetorno != 0) {
-                SivevLogger.Error($"VfcVisual.SpAppDatosVehiculoObdNewGet retornó el código {codigoRetorno}");
+                SivevLogger.Error($"VfcVisual.SpAppDatosVehiculoObdNewGet retornó el código {codigoRetorno}", SivevOrigen.Visual);
             }
             return resultado;
         }
@@ -2310,5 +2311,105 @@ namespace SQLSIVEV.Infrastructure.Sql {
 
             return resultado;
         }
+
+        public async Task<StoreResult<Guid?>> SpAppCapturaInspeccionHumosSBDSetAsync(SqlConnection cnn, Guid accesoId, LecturaHumosDto dto, CancellationToken ct = default) {
+            if (cnn.State != ConnectionState.Open)
+                throw new InvalidOperationException("La conexión debe estar abierta.");
+
+            ArgumentNullException.ThrowIfNull(dto);
+
+            using var cmd = cnn.CreateCommand();
+
+            cmd.CommandType = CommandType.StoredProcedure;
+            cmd.CommandText = "VfcVisual.SpAppCapturaInspeccionHumosSBDSet";
+
+            // PARÁMETROS DE SALIDA
+            var pMensaje = cmd.Parameters.Add("@iMensajeId", SqlDbType.Int);
+            pMensaje.Direction = ParameterDirection.Output;
+
+            var pResultado = cmd.Parameters.Add("@siResultado", SqlDbType.SmallInt);
+            pResultado.Direction = ParameterDirection.Output;
+
+            var pLecturaHumosId = cmd.Parameters.Add("@uiLecturaHumosSBDId", SqlDbType.UniqueIdentifier);
+            pLecturaHumosId.Direction = ParameterDirection.Output;
+
+            // DATOS DE CONEXIÓN
+            cmd.Parameters.Add("@uiEstacionId", SqlDbType.UniqueIdentifier).Value = dto.EstacionId;
+            cmd.Parameters.Add("@uiAccesoId", SqlDbType.UniqueIdentifier).Value = accesoId;
+            cmd.Parameters.Add("@uiVerificacionId", SqlDbType.UniqueIdentifier).Value = dto.VerificacionId;
+
+            // RESULTADO DE LA PRUEBA DE HUMOS
+            cmd.Parameters.Add("@bTieneHumo", SqlDbType.Bit).Value = (object?)dto.TieneHumo ?? DBNull.Value;
+            cmd.Parameters.Add("@tiColorHumoId", SqlDbType.TinyInt).Value = (byte)dto.ColorHumo;
+
+            // IDENTIFICACIÓN DEL SBD
+            cmd.Parameters.Add("@bTieneSBD", SqlDbType.Bit).Value = dto.TieneSBD;
+            cmd.Parameters.Add("@vcVinObd", SqlDbType.VarChar, 17).Value = dto.VinObd;
+            cmd.Parameters.Add("@vcCalId", SqlDbType.VarChar, 255).Value = dto.CalId;
+            cmd.Parameters.Add("@vcCVN", SqlDbType.VarChar, 255).Value = dto.CVN;
+            cmd.Parameters.Add("@tiProtocoloOBD", SqlDbType.TinyInt).Value = (object?)dto.ProtocoloOBD ?? DBNull.Value;
+
+            // IDENTIFICACIÓN DEL LECTOR
+            cmd.Parameters.Add("@uiLectorSbdId", SqlDbType.UniqueIdentifier).Value = dto.LectorSbdId;
+            cmd.Parameters.Add("@vcLectorSBD", SqlDbType.VarChar, 100).Value = dto.LectorSBD;
+            cmd.Parameters.Add("@vcNumeroSerieLector", SqlDbType.VarChar, 100).Value = dto.NumeroSerieLector;
+            cmd.Parameters.Add("@vcFirmwareLector", SqlDbType.VarChar, 100).Value = dto.FirmwareLector;
+
+            // PIDS SOPORTADOS
+            cmd.Parameters.Add("@vbPID0900", SqlDbType.VarBinary, 4).Value = PrepararMascara(dto.PID0900);
+            cmd.Parameters.Add("@vbPID0100", SqlDbType.VarBinary, 4).Value = PrepararMascara(dto.PID0100);
+            cmd.Parameters.Add("@vbPID0120", SqlDbType.VarBinary, 4).Value = PrepararMascara(dto.PID0120);
+            cmd.Parameters.Add("@vbPID0140", SqlDbType.VarBinary, 4).Value = PrepararMascara(dto.PID0140);
+
+            // TABLA DE LECTURAS
+            using var tablaLecturas = CrearTablaHumosDetalles(dto.Lecturas);
+
+            var pLecturas = cmd.Parameters.Add("@tbLecturas", SqlDbType.Structured);
+            pLecturas.TypeName = "VfcVisual.TvpHumosDetalles";
+            pLecturas.Value = tablaLecturas;
+
+            await cmd.ExecuteNonQueryAsync(ct);
+
+            int mensajeId = pMensaje.Value is int m ? m : 50001;
+            short resultadoId = pResultado.Value is short r ? r : (short)-1;
+
+            Guid? lecturaHumosId = pLecturaHumosId.Value is Guid id && id != Guid.Empty ? id : null;
+
+            return new StoreResult<Guid?> {
+                MensajeId = mensajeId,
+                ResultadoId = resultadoId,
+                Data = lecturaHumosId
+            };
+
+        }
+
+        private static DataTable CrearTablaHumosDetalles(List<LecturaSbdDto> lecturas) {
+            var tabla = new DataTable();
+
+            tabla.Columns.Add("RPM", typeof(short));
+            tabla.Columns.Add("Voltaje", typeof(decimal));
+            tabla.Columns.Add("Fecha", typeof(DateTime));
+
+            foreach (var lectura in lecturas) {
+                tabla.Rows.Add(
+                    (object?)lectura.RPM ?? DBNull.Value,
+                    lectura.voltaje,
+                    lectura.Fecha
+                );
+            }
+            return tabla;
+        }
+
+
+        private static object PrepararMascara(byte[]? mascara) {
+            if (mascara == null || mascara.Length == 0)
+                return DBNull.Value;
+
+            if (mascara.Length != 4)
+                throw new ArgumentException("La máscara de PIDs debe contener exactamente 4 bytes.", nameof(mascara));
+
+            return mascara;
+        }
+
     }
 }

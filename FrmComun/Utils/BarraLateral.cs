@@ -150,7 +150,7 @@ namespace FrmComun.Utils {
 
         private void ActualizarHora() {
             if (_lblHora != null)
-                _lblHora.Text = $"{DateTime.Now:HH:mm:ss}";
+                _lblHora.Text = $"{DateTime.Now:yyyy/MM/dd HH:mm:ss}";
         }
         public void MostrarVista(string clave, string titulo, Func<UserControl> crearControl, bool mostrarEnMenu = true) {
             

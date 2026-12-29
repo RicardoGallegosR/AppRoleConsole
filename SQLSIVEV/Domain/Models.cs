@@ -1,4 +1,6 @@
-﻿using System.Text.Json.Serialization;
+﻿using Microsoft.Data.SqlClient;
+using System.Data;
+using System.Text.Json.Serialization;
 
 namespace SQLSIVEV.Domain.Models {
 
@@ -10,6 +12,49 @@ namespace SQLSIVEV.Domain.Models {
         public string ClaveAcceso { get; init; } = "";
     }
 
+    public enum ColorHumo : byte {
+        Ninguno = 0,
+        Azul = 1,
+        Negro = 2,
+        Blanco = 3
+    }
+    public class LecturaSbdDto {
+        public DateTime Fecha { get; set; }
+        public decimal voltaje { get; set; }
+        public short? RPM { get; set; }
+    }
+
+    public class LecturaHumosDto {
+
+        public Guid VerificacionId { get; set; }
+        public Guid EstacionId { get; set; }
+
+        // Resultado de la inspección visual
+        public bool? TieneHumo { get; set; }
+        public ColorHumo ColorHumo { get; set; }
+
+        // Identificación del SBD del vehículo
+        public bool TieneSBD { get; set; }
+        public string VinObd { get; set; } = string.Empty;
+        public string CalId { get; set; } = string.Empty;
+        public string CVN { get; set; } = string.Empty;
+        public byte? ProtocoloOBD { get; set; }
+
+        // Identificación del lector
+        public Guid LectorSbdId { get; set; }
+        public string LectorSBD { get; set; } = string.Empty;
+        public string NumeroSerieLector { get; set; } = string.Empty;
+        public string FirmwareLector { get; set; } = string.Empty;
+
+        // PIDs soportados
+        public byte[]? PID0900 { get; set; }
+        public byte[]? PID0100 { get; set; }
+        public byte[]? PID0120 { get; set; }
+        public byte[]? PID0140 { get; set; }
+
+        // Lecturas de la prueba
+        public List<LecturaSbdDto> Lecturas { get; set; } = new();
+    }
 
     public sealed class CredencialExisteHuellaResult {
         public int MensajeId { get; init; }
@@ -90,11 +135,11 @@ namespace SQLSIVEV.Domain.Models {
         public string? Placa { get; set; }
 
         public bool? AdeudoTenencia { get; set; }
-        public bool? AdeudoSancion { get; set; } 
+        public bool? AdeudoSancion { get; set; }
         public bool? AdeudoInfraccion { get; set; }
 
-        public bool? Verifica { get; set; } 
-        public bool? Taxi { get; set; } 
+        public bool? Verifica { get; set; }
+        public bool? Taxi { get; set; }
         public byte ConexionWebSrv { get; set; } = 1;
         public string? MensajeTenencia { get; set; } = "DESCONOCIDO";
 
@@ -107,9 +152,9 @@ namespace SQLSIVEV.Domain.Models {
     public class FotocivicasDto {
         public int Puntos { get; set; } = 11;
         public bool? TieneAdeudo { get; set; }
-        public bool? DebeAmonestaciones { get; set; } 
-        public bool?  DebePresencial { get; set; } 
-        public bool? DebeEnLinea { get; set; } 
+        public bool? DebeAmonestaciones { get; set; }
+        public bool? DebePresencial { get; set; }
+        public bool? DebeEnLinea { get; set; }
     }
     public class EconomicaDto {
         public string? Folio { get; set; }
@@ -246,7 +291,7 @@ namespace SQLSIVEV.Domain.Models {
     public sealed class DocumentoAdicionalDto {
         public Guid DocumentoId { get; init; }
         public int TipoDocumentoId { get; init; }
-        public string TituloFolioDocumento { get; init; }  = string.Empty;
+        public string TituloFolioDocumento { get; init; } = string.Empty;
         public string Referencia { get; init; } = string.Empty;
         public int TipoAdeudoId { get; init; }
         public Guid AdeudoId { get; init; }
@@ -254,7 +299,7 @@ namespace SQLSIVEV.Domain.Models {
 
         // Campos de captura de la UI.
         // No vienen del GET actual.
-        public string ValorReferencia { get; set; }  = string.Empty;
+        public string ValorReferencia { get; set; } = string.Empty;
         public DateTime Fecha { get; set; }
         public bool? NoPresenta { get; set; }
     }
@@ -417,6 +462,7 @@ namespace SQLSIVEV.Domain.Models {
     public sealed class SpAppDatosVehiculoObdNewSet {
         public int MensajeId { get; set; } = 0;
         public int Resultado { get; set; } = 0;
+        public byte ResultadoObdId { get; set; } = 0;
         public string Marca { get; set; } = "";
         public string SubMarca { get; set; } = "";
         public string Modelo { get; set; } = "";
@@ -540,7 +586,8 @@ namespace SQLSIVEV.Domain.Models {
         public short CentroId { get; set; } = 0;
         public string Centro { get; set; } = string.Empty;
         public string Aplicacion { get; set; } = string.Empty;
-    }
-
-
+    } 
+    
 }
+
+

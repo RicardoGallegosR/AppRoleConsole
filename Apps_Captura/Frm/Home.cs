@@ -40,18 +40,17 @@ namespace Apps_Captura.Frm {
         private string _vistaActiva = "Home";
         private static readonly TimeSpan _tiempoInactividad =  TimeSpan.FromMinutes(5);
         private bool _cerrandoAplicacion = false;
+        private bool _cerrando;
 
         private readonly SivevConnectionFactory _sql;
         private readonly AplicacionLifecycleService _cicloVida;
-        private bool _cerrando;
         private ucRegistroVehicular? _registroVehicular;
         private bool _cancelandoCaptura;
         public event Action? CancelacionSolicitada;
-
-
-
-
         private readonly VerificentroApiConfig _verificentroApiConfig;
+
+
+
         public Home() {
             InitializeComponent();
             #region Configuración de la barra lateral y regedit

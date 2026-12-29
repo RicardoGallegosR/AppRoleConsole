@@ -17,5 +17,6 @@ namespace FrmComun.Utils {
         public string Protocolo { get; set; } = "";
         public int MensajeId { get; set; } = 0;
         public int Resultado { get; set; } = 0;
+        public byte ResultadoObdId { get; set; } = 0;
     }
 }

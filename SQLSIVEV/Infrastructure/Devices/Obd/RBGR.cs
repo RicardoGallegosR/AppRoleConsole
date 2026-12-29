@@ -766,13 +766,13 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                        //*/
                     }
                 } catch (Exception exPuerto) {
-                    SivevLogger.Warning($"Falló el puerto actual '{_port}'. Se intentará redetectar. Detalle: {exPuerto.Message}");
+                    SivevLogger.Warning($"Falló el puerto actual '{_port}'. Se intentará redetectar. Detalle: {exPuerto.Message}", SivevOrigen.LectorOBD);
                     p1.ConexionObd = false;
                     p1.Mensaje = $"Error en lectura SBD: {exPuerto.Message}";
                     return p1;
                 }
             } catch (Exception ex) {
-                SivevLogger.Error($"Error en la lectura de los COM en SpSetObd: {ex.Message}");
+                SivevLogger.Error($"Error en la lectura de los COM en SpSetObd: {ex.Message}", SivevOrigen.LectorOBD);
                 //throw;
                 p1.ConexionObd = false;
                 p1.Mensaje = $"Error en la lectura de los COM en SpSetObd: {ex.Message}";
