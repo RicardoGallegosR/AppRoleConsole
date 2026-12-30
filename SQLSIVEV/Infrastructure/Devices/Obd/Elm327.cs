@@ -1126,22 +1126,26 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
             if (string.IsNullOrWhiteSpace(resp))
                 return null;
 
-            var compact = resp.Replace(" ", "").Replace("\n", "").Replace("\r", "");
-            // cmd "0100" -> buscamos "41 00" => "4100"
-            var pid = "41" + cmd.Substring(2);
-            var idx = compact.IndexOf(pid, StringComparison.OrdinalIgnoreCase);
-            if (idx < 0 || compact.Length < idx + 10)  // 41 00 A B C D -> 2 (4100) + 8 (AABBCCDD) = 10
-                return null;
+            // La respuesta positiva suma 0x40 al servicio y conserva el PID.
+            int servicio = Convert.ToInt32(cmd.Substring(0, 2), 16);
+            string encabezado = (servicio + 0x40).ToString("X2") + cmd.Substring(2);
+            foreach (string linea in ResponseLines(resp, cmd)) {
+                string compacta = linea.Replace(" ", "").Replace("\t", "");
+                int indice = compacta.IndexOf(encabezado, StringComparison.OrdinalIgnoreCase);
+                if (indice < 0)
+                    continue;
 
-            try {
-                int A = Convert.ToInt32(compact.Substring(idx + 4, 2), 16);
-                int B = Convert.ToInt32(compact.Substring(idx + 6, 2), 16);
-                int C = Convert.ToInt32(compact.Substring(idx + 8, 2), 16);
-                int D = Convert.ToInt32(compact.Substring(idx + 10, 2), 16);
-                return (A, B, C, D);
-            } catch {
-                return null;
+                int inicio = indice + encabezado.Length;
+                if (compacta.Length < inicio + 8)
+                    continue;
+
+                if (uint.TryParse(compacta.AsSpan(inicio, 8), NumberStyles.AllowHexSpecifier,
+                    CultureInfo.InvariantCulture, out uint datos)) {
+                    return ((int)(datos >> 24), (int)(datos >> 16) & 0xFF,
+                        (int)(datos >> 8) & 0xFF, (int)datos & 0xFF);
+                }
             }
+            return null;
         }
 
 

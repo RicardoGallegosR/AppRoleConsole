@@ -1,0 +1,57 @@
++000000ms CONNECTION: Abriendo COM5 a 115200 bps
++001233ms CONNECTION: Adaptador: ELM327 v1.4b | STN1130 v5.8.1
++000156ms CONNECTION: Protocolo fijado: ATSP6 = ISO 15765-4 CAN 11 bits 500 kbps (headers ON, auto-formato ON)
++000116ms CONNECTION: Voltaje OBD pin 16: 11.4 V
++000020ms TEST: **** Test 5.4 (Verify MIL status bit, Verify no Permanent DTCs, Engine Off) ****
++000028ms NETWORK: REQ MSG:  ISO15765 00 00 07 DF 01 01
++000203ms INFORMATION: Sin respuesta (timeout)
++000015ms INFORMATION: Sin respuesta a $01 PID $01 (legado): se asume ECU OBDonUDS
++000004ms INFORMATION: Request IM Readiness Data (SID $22 DID $F501) Functionally Addressed
++000000ms NETWORK: REQ MSG:  ISO15765 00 00 07 DF 22 F5 01
++000215ms NETWORK: RX MSG:     2136472usec ISO15765 FirstFrame Indication
++000012ms NETWORK: RX MSG:     2196223usec ISO15765 00 00 07 E8 62 F5 01 00 CF 01 11 0F 02
++000008ms INFORMATION: ECU 7E8  MIL NOT Illuminated, DTCs confirmados: 0, bytes de readiness: CF 01 11 0F 02
++000001ms INFORMATION: Request IM Readiness Data (SID $22 DID $F501) Physically Addressed
++000001ms NETWORK: REQ MSG:  ISO15765 00 00 07 E0 22 F5 00
++000117ms NETWORK: RX MSG:     2332486usec ISO15765 00 00 07 E8 62 F5 00 D0 00 00 00
++000034ms INFORMATION: ECU 7E8  DIDs soportados: $F501, $F502, $F504
++000001ms NETWORK: REQ MSG:  ISO15765 00 00 07 E0 22 F5 20
++000046ms NETWORK: RX MSG:     2414178usec ISO15765 00 00 07 E8 7F 22 31
++000008ms INFORMATION: ECU 7E8  Received negative response code $31 (requestOutOfRange)
++000002ms INFORMATION: SID $22 soportado. DID no soportado (aceptable para $F520)
++000001ms NETWORK: REQ MSG:  ISO15765 00 00 07 E0 22 F5 01
++000054ms NETWORK: RX MSG:     2479015usec ISO15765 FirstFrame Indication
++000001ms NETWORK: RX MSG:     2480134usec ISO15765 00 00 07 E8 62 F5 01 00 CF 01 11 0F 02
++000032ms INFORMATION: ECU 7E8  MIL NOT Illuminated, DTCs confirmados: 0, bytes de readiness: CF 01 11 0F 02
++000026ms NETWORK: REQ MSG:  ISO15765 00 00 07 DF 0A
++000135ms INFORMATION: Sin respuesta (timeout)
++000007ms INFORMATION: Sin respuesta a $0A (legado)
++000001ms INFORMATION: Request Permanent Codes (SID $19 LEV $55 group $33) Functionally Addressed
++000000ms NETWORK: REQ MSG:  ISO15765 00 00 07 DF 19 55 33
++000070ms NETWORK: RX MSG:     2748531usec ISO15765 00 00 07 E8 59 55 33 FF 04
++000010ms INFORMATION: ECU 7E8  SID $19 LEV $55 indicates no Permanent DTC
++000003ms INFORMATION: Request Permanent Codes (SID $19 LEV $55 group $33) Physically Addressed
++000002ms NETWORK: REQ MSG:  ISO15765 00 00 07 E0 19 55 33
++000079ms NETWORK: RX MSG:     2844693usec ISO15765 00 00 07 E8 59 55 33 FF 04
++000004ms INFORMATION: ECU 7E8  SID $19 LEV $55 indicates no Permanent DTC
++000003ms NETWORK: REQ MSG:  ISO15765 00 00 07 DF 22 F4 0C
++000057ms NETWORK: RX MSG:     2908704usec ISO15765 00 00 07 E8 62 F4 0C 00 00
++000029ms INFORMATION: ECU 7E8  PID $F40C  RPM = 0
+
+================ RESUMEN Test 5.4 ================
+  Interfaz: ELM327/STN en COM5 (STN1130 v5.8.1)
+  PASS  MIL apagada  (MIL NOT Illuminated)
+  PASS  Sin DTC permanentes (funcional)  (7E8: 0)
+  PASS  Sin DTC permanentes (físico)  (7E8: 0)
+  PASS  Motor apagado (RPM = 0)  (7E8=0)
+Resultado: PASS
++000239ms CONNECTION: COM5 cerrado
+
+C:\SEDEMA\AppRoleConsole-master\UDS_FORD\bin\Debug\net10.0\UDS_FORD.exe (proceso 8900) se cerró con el código 0 (0x0).
+Para cerrar automáticamente la consola cuando se detiene la depuración, habilite Herramientas ->Opciones ->Depuración ->Cerrar la consola automáticamente al detenerse la depuración.
+Presione cualquier tecla para cerrar esta ventana. . .
+
+
+
+
+

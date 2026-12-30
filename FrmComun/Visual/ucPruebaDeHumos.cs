@@ -1,4 +1,8 @@
 ﻿using System;
+using SQLSIVEV.Infrastructure.Security;
+using SQLSIVEV.Infrastructure.Sql;
+using SQLSIVEV.Infrastructure.Utils;
+using ColorHumo = SQLSIVEV.Domain.Models.ColorHumo;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -19,6 +23,7 @@ using LiveChartsCore.SkiaSharpView.Painting;
 using LiveChartsCore.SkiaSharpView.VisualElements;
 using LiveChartsCore.SkiaSharpView.WinForms;
 using SkiaSharp;
+using FrmComun.Utils;
 
 namespace FrmComun.Visual {
     public partial class ucPruebaDeHumos : UserControl {
@@ -359,7 +364,8 @@ namespace FrmComun.Visual {
             CuentaRegresiva,
             Medicion,
             Finalizando,
-            TiempoConcluido,
+            Cuestionario,
+            Guardando,
             Interrumpida
         }
 
@@ -368,14 +374,10 @@ namespace FrmComun.Visual {
         private long? _inicioMedicionHumos;
         private bool? _tieneSbdConfigurado;
         private bool _manualHumos;
-        private decimal? _ultimoVoltajeHumos;
-        private int _muestrasHumos;
-        private Label? _lblDatosSbdHumos;
         private PieChart? _gaugeMedicionHumos;
         private NeedleVisual? _agujaMedicionHumos;
         private AngularTicksVisual? _marcasMedicionHumos;
         private long? _ultimaLecturaRpm;
-        private bool _recibioRpmHumos;
         private Label? _lblTituloMedicionHumos;
         private Label? _lblRpmMedicionHumos;
         private Label? _lblEstadoRpmHumos;
@@ -407,9 +409,10 @@ namespace FrmComun.Visual {
                     return;
                 case EtapaHumos.Finalizando:
                     return;
-                case EtapaHumos.TiempoConcluido:
-                    btnComenzar.Enabled = false;
-                    _tcsResultado?.TrySetResult(ResultadoHumos is not null);
+                case EtapaHumos.Cuestionario:
+                    await GuardarHumosAsync();
+                    return;
+                case EtapaHumos.Guardando:
                     return;
                 case EtapaHumos.Interrumpida:
                     _tcsResultado?.TrySetResult(false);
@@ -429,9 +432,6 @@ namespace FrmComun.Visual {
             ResultadoHumos = null;
             _inicioMedicionHumos = null;
             _ultimaLecturaRpm = null;
-            _recibioRpmHumos = false;
-            _ultimoVoltajeHumos = null;
-            _muestrasHumos = 0;
             _manualHumos = _tieneSbdConfigurado == false;
 
             using var cts = new CancellationTokenSource();
@@ -455,13 +455,7 @@ namespace FrmComun.Visual {
                 // Un vehículo confirmado sin SBD puede realizar la inspección visual.
                 // Un fallo de conexión NO se convierte automáticamente en 'sin SBD'.
                 if (!_manualHumos) {
-                    var lblPreparacion = MostrarPreparacionLectorHumos();
-                    var progresoPreparacion = new Progress<string>(mensaje => {
-                        if (_etapaHumos == EtapaHumos.PreparacionLector &&
-                            !IsDisposed && !Disposing && !lblPreparacion.IsDisposed)
-                            lblPreparacion.Text = mensaje;
-                    });
-
+                    MostrarPreparacionLectorHumos();
                     lector = new LectorHumos();
 
                     // Conservar el mismo COM abierto durante identificación y muestreo.
@@ -470,7 +464,6 @@ namespace FrmComun.Visual {
                         verificacionId: verificacionId,
                         lectorSbdId: LectorSbdIdConfigurado,
                         puerto: PuertoSbdConfigurado,
-                        progreso: progresoPreparacion,
                         ct: ct);
 
                     ct.ThrowIfCancellationRequested();
@@ -520,17 +513,13 @@ namespace FrmComun.Visual {
                     // en su propio hilo, sin acceso directo a los controles.
                     var inicioMuestreo = new Progress<long>(IniciarRelojMedicionHumos);
                     var rpmProgress = new Progress<short?>(rpm => ActualizarRpmHumos(rpm));
-                    var batteryProgress = new Progress<decimal?>(ActualizarVoltajeHumos);
-                    var muestrasProgress = new Progress<int>(ActualizarMuestrasHumos);
 
                     // No aplicar CancelAfter(30 s): Humos controla su propia ventana,
                     // descarta respuestas tardías y devuelve el DTO al terminar.
                     tareaLectura = lector!.SpSetHumosAsync(
                         rpmProgress: rpmProgress,
-                        batteryProgress: batteryProgress,
                         ct: ct,
-                        inicioMuestreo: inicioMuestreo,
-                        muestrasProgress: muestrasProgress);
+                        inicioMuestreo: inicioMuestreo);
 
                     while (!tareaLectura.IsCompleted) {
                         if (ct.IsCancellationRequested || IsDisposed || Disposing) {
@@ -558,7 +547,7 @@ namespace FrmComun.Visual {
                             // No dejar visible una lectura antigua como valor actual.
                             if (_ultimaLecturaRpm is long marca &&
                                 Stopwatch.GetElapsedTime(marca).TotalSeconds > 3)
-                                MostrarRpmNoDisponible("Sin lectura reciente");
+                                MostrarRpmNoDisponible("RPM no disponibles");
                         }
 
                         await Task.Delay(50);
@@ -570,9 +559,6 @@ namespace FrmComun.Visual {
                     ct.ThrowIfCancellationRequested();
 
                     ResultadoHumos = resultado;
-                    _muestrasHumos = resultado.Lecturas.Count;
-                    if (_muestrasHumos > 0)
-                        _ultimoVoltajeHumos = resultado.Lecturas[_muestrasHumos - 1].voltaje;
 
                     tiempoCompleto = true;
                 }
@@ -585,7 +571,8 @@ namespace FrmComun.Visual {
             } catch (Exception ex) {
                 tiempoCompleto = false;
                 ResultadoHumos = null;
-                error = ex.Message;
+                SivevLogger.Error($"Prueba de humos: {ex}");
+                error = "No se pudo completar la prueba. Revise la conexión.";
             } finally {
                 _etapaHumos = EtapaHumos.Finalizando;
 
@@ -597,7 +584,8 @@ namespace FrmComun.Visual {
                         await tareaLectura;
                     } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
                     } catch (Exception ex) {
-                        error ??= ex.Message;
+                        SivevLogger.Error($"Cierre del lector de humos: {ex}");
+                        error ??= "No se pudo finalizar la prueba. Solicite asistencia.";
                     }
                 } else if (tareaLectura?.IsFaulted == true) {
                     // Observar excepciones incluso si falló la actualización de UI.
@@ -608,44 +596,207 @@ namespace FrmComun.Visual {
                     try {
                         await lector.DisposeAsync();
                     } catch (Exception ex) {
-                        error ??= ex.Message;
+                        SivevLogger.Error($"Cierre del lector de humos: {ex}");
+                        error ??= "No se pudo finalizar la prueba. Solicite asistencia.";
                         tiempoCompleto = false;
                         ResultadoHumos = null;
                     }
                 }
 
                 _ctsMedicionHumos = null;
-                _etapaHumos = tiempoCompleto
-                    ? EtapaHumos.TiempoConcluido
-                    : EtapaHumos.Interrumpida;
-
                 if (!IsDisposed && !Disposing) {
-                    MostrarFinTiempoHumos(tiempoCompleto, error);
-                    ActualizarDatosHumos(final: true);
-
-                    btnComenzar.Text = tiempoCompleto ? "Registrar resultado" : "Salir sin guardar";
-                    btnComenzar.Enabled = true;
-
-                    if (tiempoCompleto && ResultadoHumos is not null)
+                    if (tiempoCompleto && ResultadoHumos is not null) {
+                        MostrarCuestionarioHumos();
                         TiempoHumosConcluido?.Invoke(this, EventArgs.Empty);
+                    } else {
+                        _etapaHumos = EtapaHumos.Interrumpida;
+                        MostrarFinTiempoHumos(false, error);
+                        btnComenzar.Text = "Volver al inicio";
+                        btnComenzar.Enabled = true;
+                        btnComenzar.Focus();
+                    }
                 }
             }
         }
 
-        private Label MostrarPreparacionLectorHumos() {
+        private readonly List<Button> _opcionesHumos = new();
+
+        protected override void OnVisibleChanged(EventArgs e) {
+            base.OnVisibleChanged(e);
+            if (Visible && _etapaHumos == EtapaHumos.Presentacion && btnComenzar != null)
+                btnComenzar.Focus();
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
+            if (keyData == Keys.Tab || keyData == (Keys.Shift | Keys.Tab) ||
+                keyData == Keys.Left || keyData == Keys.Right || keyData == Keys.Up || keyData == Keys.Down) {
+                var orden = new List<Control>();
+                foreach (var opcion in _opcionesHumos)
+                    if (opcion.CanSelect)
+                        orden.Add(opcion);
+                if (btnComenzar.CanSelect)
+                    orden.Add(btnComenzar);
+                if (orden.Count > 0) {
+                    bool atras = keyData == (Keys.Shift | Keys.Tab) || keyData == Keys.Left || keyData == Keys.Up;
+                    int actual = orden.FindIndex(control => control.Focused);
+                    int siguiente = actual < 0 ? (atras ? orden.Count - 1 : 0)
+                        : (actual + (atras ? -1 : 1) + orden.Count) % orden.Count;
+                    orden[siguiente].Focus();
+                }
+                return true;
+            }
+            if (keyData == Keys.Enter) {
+                // Mantener Enter pulsado al elegir Sí no debe confirmar también el color.
+                if ((msg.LParam.ToInt64() & (1L << 30)) != 0)
+                    return true;
+                var opcion = _opcionesHumos.Find(control => control.Focused);
+                if (opcion != null)
+                    opcion.PerformClick();
+                else if (btnComenzar.Focused)
+                    btnComenzar.PerformClick();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private Label? _estadoGuardado;
+        private TableLayoutPanel? _cuestionario;
+
+        private void MostrarCuestionarioHumos() {
+            if (ResultadoHumos is not { } lectura)
+                return;
+
+            _etapaHumos = EtapaHumos.Cuestionario;
+            LimpiarPanelTrabajoHumos();
+            pnlFooter.Visible = false;
+            btnComenzar.Enabled = false;
+            var tarjeta = CrearTarjetaMedicionHumos(5, new[] { 22F, 17F, 18F, 17F, 26F });
+            _cuestionario = tarjeta;
+            var pregunta = CrearEtiquetaHumos(21F, FontStyle.Bold, HumosTexto);
+            pregunta.Text = "¿Observó humo durante la prueba?";
+            var detalle = CrearEtiquetaHumos(18F, FontStyle.Bold, HumosTexto);
+            detalle.Text = "¿De qué color era el humo?";
+            var estado = CrearEtiquetaHumos(14F, FontStyle.Regular, HumosSecundario);
+            _estadoGuardado = estado;
+            estado.Text = "Suelte el acelerador. Tab o flechas para moverse · Enter o Espacio para elegir";
+
+            FlowLayoutPanel Fila() => new FlowLayoutPanel {
+                Anchor = AnchorStyles.None, AutoSize = true, WrapContents = false
+            };
+            Button Opcion(string texto) {
+                var boton = new Button {
+                    TabIndex = _opcionesHumos.Count, Text = texto,
+                    Font = new Font("Segoe UI", 15F, FontStyle.Bold), Size = new Size(148, 58),
+                    Margin = new Padding(8), FlatStyle = FlatStyle.Flat, ForeColor = HumosAcentoOscuro,
+                    FlatAppearance = { BorderColor = HumosAcento }
+                };
+                boton.Enter += (_, _) => boton.FlatAppearance.BorderSize = 4;
+                boton.Leave += (_, _) => boton.FlatAppearance.BorderSize = 1;
+                _opcionesHumos.Add(boton);
+                return boton;
+            }
+
+            var respuestas = Fila();
+            var colores = Fila();
+            var si = Opcion("Sí");
+            var no = Opcion("No");
+            respuestas.Controls.AddRange(new Control[] { si, no });
+            detalle.Visible = colores.Visible = false;
+            async Task RegistrarAsync(ColorHumo tono) {
+                if (_etapaHumos != EtapaHumos.Cuestionario)
+                    return;
+                lectura.TieneHumo = tono != ColorHumo.Ninguno;
+                lectura.ColorHumo = tono;
+                await GuardarHumosAsync();
+            }
+            Button? negro = null;
+            foreach (var color in Enum.GetValues<ColorHumo>()) {
+                if (color == ColorHumo.Ninguno)
+                    continue;
+                var opcion = Opcion(color.ToString());
+                if (color == ColorHumo.Negro)
+                    negro = opcion;
+                opcion.Click += async (_, _) => await RegistrarAsync(color);
+                colores.Controls.Add(opcion);
+            }
+            si.Click += (_, _) => {
+                detalle.Visible = colores.Visible = true;
+                negro?.Focus();
+            };
+            no.Click += async (_, _) => await RegistrarAsync(ColorHumo.Ninguno);
+            tarjeta.Controls.Add(pregunta, 0, 0);
+            tarjeta.Controls.Add(respuestas, 0, 1);
+            tarjeta.Controls.Add(detalle, 0, 2);
+            tarjeta.Controls.Add(colores, 0, 3);
+            tarjeta.Controls.Add(estado, 0, 4);
+            pnlTrabajo.Controls.Add(tarjeta);
+            tarjeta.BringToFront();
+            si.Focus();
+        }
+
+        private async Task GuardarHumosAsync() {
+            if (_etapaHumos != EtapaHumos.Cuestionario ||
+                ResultadoHumos is not { TieneHumo: bool observado } lectura ||
+                observado != (lectura.ColorHumo != ColorHumo.Ninguno) ||
+                _cuestionario is null || _estadoGuardado is null)
+                return;
+
+            _etapaHumos = EtapaHumos.Guardando;
+            btnComenzar.Enabled = _cuestionario.Enabled = false;
+            string respuesta = observado ? $"Humo {lectura.ColorHumo.ToString().ToLowerInvariant()}" : "Sin humo";
+            _estadoGuardado.Text = $"{respuesta} · Guardando la prueba…";
+            var v = visual;
+            string aviso = "No se pudo confirmar el guardado. Verifique el registro antes de reenviar.";
+            try {
+                var accesoId = v.dvar20;
+                if (accesoId == Guid.Empty || lectura.EstacionId == Guid.Empty || lectura.VerificacionId == Guid.Empty) {
+                    aviso = "Falta identificar el acceso, la estación o la verificación.";
+                    throw new InvalidOperationException(aviso);
+                }
+                await using var conn = SqlConnectionFactory.Create(server: v.dvar1, db: v.dvar2,
+                    user: v.dvar3, pass: v.dvar4, appName: v.dvar5);
+                await conn.OpenAsync();
+                using var scope = new AppRoleScope(conn, role: v.dvar17, password: v.dvar16.ToString().ToUpper());
+                var resultado = await new SivevRepository().SpAppCapturaInspeccionHumosSBDSetAsync(conn, accesoId, lectura);
+
+
+                if (resultado.MensajeId != 0 || resultado.ResultadoId < 0 || resultado.Data is null) {
+                    var error = await new SivevRepository().MensajeIdSQL(conn, $"Advertencia SpAppCapturaInspeccionHumosSBDSetAsync {resultado.MensajeId}", resultado.MensajeId);
+                    aviso += $" Mensaje SQL {resultado.MensajeId}, resultado {resultado.ResultadoId}.";
+                    Mostrar.Mensaje("Advertencia", error.Mensaje);
+                    throw new InvalidOperationException(aviso);
+                }
+                Mostrar.Mensaje("Informacion", "AVANCE EL VEHICULO AL ÁREA DE ENTREGA DE RESULTADOS.");
+                SivevLogger.Information($"Prueba de humos guardada. LecturaId={resultado.Data}", SivevOrigen.Humos);
+            } catch (Exception ex) {
+                SivevLogger.Error($"Error al guardar la prueba de humos: {ex}");
+                if (!IsDisposed && !Disposing) {
+                    _etapaHumos = EtapaHumos.Cuestionario;
+                    _estadoGuardado.Text = $"{respuesta} · {aviso}";
+                    _estadoGuardado.ForeColor = HumosAcentoOscuro;
+                    btnComenzar.Text = "Reintentar";
+                    pnlFooter.Visible = true;
+                    btnComenzar.Enabled = _cuestionario.Enabled = true;
+                    btnComenzar.Focus();
+                }
+                return;
+            }
+            _tcsResultado?.TrySetResult(true);
+        }
+
+        private void MostrarPreparacionLectorHumos() {
             LimpiarPanelTrabajoHumos();
 
             var vista = CrearTarjetaMedicionHumos(2, new[] { 45F, 55F });
             var titulo = CrearEtiquetaHumos(23F, FontStyle.Bold, HumosAcentoOscuro);
-            titulo.Text = "Preparando lector SBD";
+            titulo.Text = "Preparando la prueba";
             var estado = CrearEtiquetaHumos(15F, FontStyle.Regular, HumosSecundario);
-            estado.Text = "Identificando lector y vehículo. Espere antes de acelerar.";
+            estado.Text = "Espere la indicación antes de acelerar.";
 
             vista.Controls.Add(titulo, 0, 0);
             vista.Controls.Add(estado, 0, 1);
             pnlTrabajo.Controls.Add(vista);
             vista.BringToFront();
-            return estado;
         }
 
         private double TranscurridoMedicionHumos() =>
@@ -664,33 +815,6 @@ namespace FrmComun.Visual {
                 _lblTituloMedicionHumos.Text = "¡TIEMPO!  Mantenga 2,500 RPM";
 
             MostrarTiempoHumos(TranscurridoMedicionHumos());
-        }
-
-        private void ActualizarVoltajeHumos(decimal? voltaje) {
-            if (IsDisposed || Disposing || _etapaHumos != EtapaHumos.Medicion)
-                return;
-
-            _ultimoVoltajeHumos = voltaje.HasValue && voltaje.Value >= 0m && voltaje.Value <= 999.999m
-                ? voltaje
-                : null;
-            ActualizarDatosHumos();
-        }
-
-        private void ActualizarMuestrasHumos(int cantidad) {
-            if (IsDisposed || Disposing || _etapaHumos != EtapaHumos.Medicion)
-                return;
-
-            _muestrasHumos = cantidad;
-            ActualizarDatosHumos();
-        }
-
-        private void ActualizarDatosHumos(bool final = false) {
-            if (IsDisposed || Disposing || _lblDatosSbdHumos is null || _lblDatosSbdHumos.IsDisposed)
-                return;
-
-            _lblDatosSbdHumos.Text = _manualHumos
-                ? "Prueba visual sin SBD"
-                : $"Muestras: {_muestrasHumos} / {LectorHumos.MuestrasObjetivo}";
         }
 
         private void LimpiarPanelTrabajoHumos() {
@@ -814,7 +938,7 @@ namespace FrmComun.Visual {
             _lblEstadoRpmHumos = CrearEtiquetaHumos(12F, FontStyle.Bold, HumosSecundario);
             _lblEstadoRpmHumos.Text = _manualHumos
                 ? "Sin SBD · inspección visual"
-                : "Esperando lectura SBD";
+                : "Espere un momento";
 
             tarjetaRpm.Controls.Add(lblTituloRpm, 0, 0);
             tarjetaRpm.Controls.Add(_gaugeMedicionHumos, 0, 1);
@@ -823,7 +947,7 @@ namespace FrmComun.Visual {
             vista.Controls.Add(tarjetaRpm, 0, 1);
 
             // Tarjeta derecha: reloj y rango objetivo.
-            var tarjetaTiempo = CrearTarjetaMedicionHumos(5, new[] { 13F, 34F, 20F, 15F, 18F });
+            var tarjetaTiempo = CrearTarjetaMedicionHumos(4, new[] { 16F, 39F, 22F, 23F });
 
             var encabezado = CrearEtiquetaHumos(13F, FontStyle.Bold, HumosSecundario);
             encabezado.Text = "TIEMPO RESTANTE";
@@ -839,10 +963,6 @@ namespace FrmComun.Visual {
             tarjetaTiempo.Controls.Add(_lblTiempoHumos, 0, 1);
             tarjetaTiempo.Controls.Add(objetivo, 0, 2);
             tarjetaTiempo.Controls.Add(tolerancia, 0, 3);
-            _lblDatosSbdHumos = CrearEtiquetaHumos(13F, FontStyle.Bold, HumosSecundario);
-            tarjetaTiempo.Controls.Add(_lblDatosSbdHumos, 0, 4);
-            ActualizarDatosHumos();
-
             vista.Controls.Add(tarjetaTiempo, 1, 1);
 
             // Barra de progreso segmentada: 30 segmentos de un segundo.
@@ -889,18 +1009,15 @@ namespace FrmComun.Visual {
 
         // Se invoca en el hilo UI a través de Progress<int?>.
         private void ActualizarRpmHumos(int? rpm) {
-            if (IsDisposed || Disposing || _etapaHumos != EtapaHumos.Medicion ||
-                !_inicioMedicionHumos.HasValue ||
-                TranscurridoMedicionHumos() >= SegundosPruebaHumos)
+            if (IsDisposed || Disposing || _etapaHumos != EtapaHumos.Medicion || !_inicioMedicionHumos.HasValue || TranscurridoMedicionHumos() >= SegundosPruebaHumos)
                 return;
 
             if (!rpm.HasValue || rpm.Value < 0) {
-                MostrarRpmNoDisponible("Sin lectura SBD");
+                MostrarRpmNoDisponible("RPM no disponibles");
                 return;
             }
 
             _ultimaLecturaRpm = Stopwatch.GetTimestamp();
-            _recibioRpmHumos = true;
 
             if (_agujaMedicionHumos is null || _gaugeMedicionHumos is null ||
                 _marcasMedicionHumos is null || _lblRpmMedicionHumos is null ||
@@ -974,24 +1091,10 @@ namespace FrmComun.Visual {
 
             // Al terminar no se muestra la última lectura como si continuara siendo actual.
             _lblTituloMedicionHumos.Text = titulo;
-            string estado;
-            if (!string.IsNullOrEmpty(error)) {
-                estado = $"Lectura SBD: {error}";
-            } else if (_manualHumos) {
-                estado = "Prueba visual sin SBD";
-            } else if (_etapaHumos == EtapaHumos.Finalizando && ResultadoHumos is null) {
-                estado = "Finalizando lectura SBD...";
-            } else if (ResultadoHumos is not null) {
-                int validas = 0;
-                foreach (var lectura in ResultadoHumos.Lecturas)
-                    if (lectura.RPM.HasValue)
-                        validas++;
-
-                estado = $"RPM válidas registradas: {validas} / {ResultadoHumos.Lecturas.Count}";
-            } else {
-                estado = _recibioRpmHumos ? "Muestreo interrumpido" : "Sin lecturas SBD recibidas";
-            }
-
+            string estado = !string.IsNullOrEmpty(error) ? error
+                : !completo ? "Prueba interrumpida"
+                : ResultadoHumos is null ? "Finalizando prueba…"
+                : "Tiempo concluido";
             MostrarRpmNoDisponible(estado);
 
             if (completo)
