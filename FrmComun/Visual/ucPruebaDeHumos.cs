@@ -28,6 +28,17 @@ using FrmComun.Utils;
 namespace FrmComun.Visual {
     public partial class ucPruebaDeHumos : UserControl {
         public VisualRegistroWindows visual;
+#if DEBUG
+        private readonly bool _simulacionEmulador;
+        public bool SimulacionEmulador {
+            get => _simulacionEmulador;
+            init {
+                _simulacionEmulador = value;
+                if (value)
+                    lblTitulo.Text = "SIMULACIÓN · Prueba de humos (sin registro)";
+            }
+        }
+#endif
         private TaskCompletionSource<bool>? _tcsResultado;
 
         // Presentación previa a la prueba. No mide el tiempo de la prueba real.
@@ -511,11 +522,12 @@ namespace FrmComun.Visual {
                 } else {
                     // Progress<T> se crea en WinForms. El backend ejecuta el COM
                     // en su propio hilo, sin acceso directo a los controles.
+                    if (_lblTituloMedicionHumos != null)
+                        _lblTituloMedicionHumos.Text = "Acelere hasta 2,500 RPM para iniciar el tiempo.";
                     var inicioMuestreo = new Progress<long>(IniciarRelojMedicionHumos);
                     var rpmProgress = new Progress<short?>(rpm => ActualizarRpmHumos(rpm));
 
-                    // No aplicar CancelAfter(30 s): Humos controla su propia ventana,
-                    // descarta respuestas tardías y devuelve el DTO al terminar.
+                    // Esperar la última lectura validada antes de abrir el cuestionario.
                     tareaLectura = lector!.SpSetHumosAsync(
                         rpmProgress: rpmProgress,
                         ct: ct,
@@ -538,7 +550,8 @@ namespace FrmComun.Visual {
 
                             if (segundos >= SegundosPruebaHumos) {
                                 _etapaHumos = EtapaHumos.Finalizando;
-                                MostrarFinTiempoHumos(true, null);
+                                if (_lblTituloMedicionHumos != null)
+                                    _lblTituloMedicionHumos.Text = "Mantenga las RPM hasta la indicación de soltar el acelerador.";
                                 btnComenzar.Text = "Finalizando...";
                                 btnComenzar.Enabled = false;
                                 break;
@@ -558,8 +571,9 @@ namespace FrmComun.Visual {
                     LecturaHumosModelo resultado = await tareaLectura;
                     ct.ThrowIfCancellationRequested();
 
+                    if (!resultado.MuestreoCompleto)
+                        throw new LectorHumos.MedicionIncompletaException("La medición quedó incompleta.");
                     ResultadoHumos = resultado;
-
                     tiempoCompleto = true;
                 }
 
@@ -568,6 +582,11 @@ namespace FrmComun.Visual {
                 tiempoCompleto = false;
                 ResultadoHumos = null;
                 // Cancelar no es concluir ni aprobar.
+            } catch (LectorHumos.MedicionIncompletaException ex) {
+                tiempoCompleto = false;
+                ResultadoHumos = null;
+                error = ex.Message;
+                SivevLogger.Warning($"Humos: {error}", SivevOrigen.Humos);
             } catch (Exception ex) {
                 tiempoCompleto = false;
                 ResultadoHumos = null;
@@ -673,7 +692,7 @@ namespace FrmComun.Visual {
             var tarjeta = CrearTarjetaMedicionHumos(5, new[] { 22F, 17F, 18F, 17F, 26F });
             _cuestionario = tarjeta;
             var pregunta = CrearEtiquetaHumos(21F, FontStyle.Bold, HumosTexto);
-            pregunta.Text = "¿Observó humo durante la prueba?";
+            pregunta.Text = "¿Observó humo negro o azul de forma continua por más de 10 segundos?";
             var detalle = CrearEtiquetaHumos(18F, FontStyle.Bold, HumosTexto);
             detalle.Text = "¿De qué color era el humo?";
             var estado = CrearEtiquetaHumos(14F, FontStyle.Regular, HumosSecundario);
@@ -744,6 +763,14 @@ namespace FrmComun.Visual {
             _etapaHumos = EtapaHumos.Guardando;
             btnComenzar.Enabled = _cuestionario.Enabled = false;
             string respuesta = observado ? $"Humo {lectura.ColorHumo.ToString().ToLowerInvariant()}" : "Sin humo";
+#if DEBUG
+            if (SimulacionEmulador) {
+                SivevLogger.Warning($"[DEBUG][EMULADOR] Humos: {respuesta}. Simulación terminada sin guardar en SQL.", SivevOrigen.LectorOBD);
+                Mostrar.Mensaje("Informacion", $"SIMULACIÓN · {respuesta}. Prueba terminada sin guardar en SQL.");
+                _tcsResultado?.TrySetResult(true);
+                return;
+            }
+#endif
             _estadoGuardado.Text = $"{respuesta} · Guardando la prueba…";
             var v = visual;
             string aviso = "No se pudo confirmar el guardado. Verifique el registro antes de reenviar.";
@@ -1009,7 +1036,7 @@ namespace FrmComun.Visual {
 
         // Se invoca en el hilo UI a través de Progress<int?>.
         private void ActualizarRpmHumos(int? rpm) {
-            if (IsDisposed || Disposing || _etapaHumos != EtapaHumos.Medicion || !_inicioMedicionHumos.HasValue || TranscurridoMedicionHumos() >= SegundosPruebaHumos)
+            if (IsDisposed || Disposing || _etapaHumos != EtapaHumos.Medicion || TranscurridoMedicionHumos() >= SegundosPruebaHumos)
                 return;
 
             if (!rpm.HasValue || rpm.Value < 0) {

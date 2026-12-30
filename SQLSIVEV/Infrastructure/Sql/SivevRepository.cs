@@ -1778,6 +1778,10 @@ namespace SQLSIVEV.Infrastructure.Sql {
         public async Task<ResultadoSql> SpAppCapturaInspeccionObd2SetAsync(SqlConnection conn, VisualRegistroWindows V, InspeccionObd2Set obd, CancellationToken ct = default) {
             int _MensajeId = 100;
             short _Resultado = 100;
+            ArgumentNullException.ThrowIfNull(obd);
+            if (obd.ConexionObd && (obd.Mil is not (0 or 1) || !obd.Fallas.HasValue || obd.LeeMonitores != true ||
+                obd.CodigoError is null or "DESCONOCIDO"))
+                throw new InvalidOperationException("Lectura SBD incompleta: faltan MIL, fallas o monitores.");
             if (conn is null) throw new ArgumentNullException(nameof(conn));
             if (conn.State != ConnectionState.Open) await conn.OpenAsync(ct);
             using var cmd = conn.CreateCommand();
@@ -1808,8 +1812,8 @@ namespace SQLSIVEV.Infrastructure.Sql {
             cmd.Parameters.Add(new SqlParameter("@tiNEV", SqlDbType.TinyInt) { Value = obd.NEV ?? 0 });
             cmd.Parameters.Add(new SqlParameter("@tiConexionObd", SqlDbType.TinyInt) { Value = obd.ConexionObd });
             cmd.Parameters.Add(new SqlParameter("@tiIntentos", SqlDbType.TinyInt) { Value = obd.Intentos });
-            cmd.Parameters.Add(new SqlParameter("@tiMil", SqlDbType.TinyInt) { Value = obd.Mil ?? 0});
-            cmd.Parameters.Add(new SqlParameter("@siFallas", SqlDbType.TinyInt) { Value = obd.Fallas ?? 0 }); // SP lo define tinyint
+            cmd.Parameters.Add(new SqlParameter("@tiMil", SqlDbType.TinyInt) { Value = (object?)obd.Mil ?? DBNull.Value });
+            cmd.Parameters.Add(new SqlParameter("@siFallas", SqlDbType.TinyInt) { Value = (object?)obd.Fallas ?? DBNull.Value }); // SP lo define tinyint
             cmd.Parameters.Add(new SqlParameter("@tiSdciic", SqlDbType.TinyInt) { Value = obd.Sdciic ?? 0 });
             cmd.Parameters.Add(new SqlParameter("@tiSecc", SqlDbType.TinyInt) { Value = obd.Secc ?? 0 });
             cmd.Parameters.Add(new SqlParameter("@tiSc", SqlDbType.TinyInt) { Value = obd.Sc ?? 0 });
@@ -1858,20 +1862,20 @@ namespace SQLSIVEV.Infrastructure.Sql {
             // Bits
             cmd.Parameters.Add(new SqlParameter("@bLeeMonitores", SqlDbType.Bit) { Value = obd.LeeMonitores ?? false    });
             cmd.Parameters.Add(new SqlParameter("@bLeeDtc", SqlDbType.Bit) { Value = obd.LeeDtc ?? false });
-            cmd.Parameters.Add(new SqlParameter("@bLeeDtcPend", SqlDbType.Bit) { Value = obd.LeeDtcPend ?? false });
-            cmd.Parameters.Add(new SqlParameter("@bLeeDtcPerm", SqlDbType.Bit) { Value = obd.LeeDtcPerm ?? false });
+            cmd.Parameters.Add(new SqlParameter("@bLeeDtcPend", SqlDbType.Bit) { Value = (object?)obd.LeeDtcPend ?? DBNull.Value });
+            cmd.Parameters.Add(new SqlParameter("@bLeeDtcPerm", SqlDbType.Bit) { Value = (object?)obd.LeeDtcPerm ?? DBNull.Value });
             cmd.Parameters.Add(new SqlParameter("@bLeeVin", SqlDbType.Bit) { Value = obd.LeeVin ?? false });
 
 
             // Ints
             cmd.Parameters.Add(new SqlParameter("@intTpo_Arranque", SqlDbType.Int) { Value = obd.TiempoDeArranque ?? 0 });
             cmd.Parameters.Add(new SqlParameter("@intMotorTipoId", SqlDbType.Int) { Value = obd.MotorTipoId ?? 0 });
-            cmd.Parameters.Add(new SqlParameter("@intDist_MIL_On", SqlDbType.Int) { Value = obd.Dist_MIL_On ?? 0 });
-            cmd.Parameters.Add(new SqlParameter("@intDist_Borrado_DTC", SqlDbType.Int) { Value = obd.Dist_Borrado_DTC ?? 0 });
-            cmd.Parameters.Add(new SqlParameter("@intTpo_MIL_On", SqlDbType.Int) { Value = obd.Tpo_MIL_On ?? 0 });
-            cmd.Parameters.Add(new SqlParameter("@intTpo_Borrado_DTC", SqlDbType.Int) { Value = obd.Tpo_Borrado_DTC ?? 0 });
+            cmd.Parameters.Add(new SqlParameter("@intDist_MIL_On", SqlDbType.Int) { Value = (object?)obd.Dist_MIL_On ?? DBNull.Value });
+            cmd.Parameters.Add(new SqlParameter("@intDist_Borrado_DTC", SqlDbType.Int) { Value = (object?)obd.Dist_Borrado_DTC ?? DBNull.Value });
+            cmd.Parameters.Add(new SqlParameter("@intTpo_MIL_On", SqlDbType.Int) { Value = (object?)obd.Tpo_MIL_On ?? DBNull.Value });
+            cmd.Parameters.Add(new SqlParameter("@intTpo_Borrado_DTC", SqlDbType.Int) { Value = (object?)obd.Tpo_Borrado_DTC ?? DBNull.Value });
             cmd.Parameters.Add(new SqlParameter("@intID_Calib", SqlDbType.Int) { Value = obd.ID_Calib ?? 0 });
-            cmd.Parameters.Add(new SqlParameter("@intCalentamientosPostDTC", SqlDbType.Int) { Value = obd.WarmUpsDesdeBorrado ?? 0 });
+            cmd.Parameters.Add(new SqlParameter("@intCalentamientosPostDTC", SqlDbType.Int) { Value = (object?)obd.WarmUpsDesdeBorrado ?? DBNull.Value });
             cmd.Parameters.Add(new SqlParameter("@intNumVerifCalib", SqlDbType.Int) { Value = obd.ReadCvnMessageCount ?? 0 });
             cmd.Parameters.Add(new SqlParameter("@intTpoMotor", SqlDbType.Int) { Value = obd.TiempoMotorEnMarchaSeg ?? 0 });
 
@@ -2313,10 +2317,13 @@ namespace SQLSIVEV.Infrastructure.Sql {
         }
 
         public async Task<StoreResult<Guid?>> SpAppCapturaInspeccionHumosSBDSetAsync(SqlConnection cnn, Guid accesoId, LecturaHumosDto dto, CancellationToken ct = default) {
+            ArgumentNullException.ThrowIfNull(dto);
+            if (dto.TieneSBD && (!dto.MuestreoCompleto || dto.Lecturas.Count == 0 ||
+                dto.Lecturas.Any(m => !m.RPM.HasValue || m.voltaje <= 0)))
+                throw new InvalidOperationException("La medición de humos SBD está incompleta.");
+
             if (cnn.State != ConnectionState.Open)
                 throw new InvalidOperationException("La conexión debe estar abierta.");
-
-            ArgumentNullException.ThrowIfNull(dto);
 
             using var cmd = cnn.CreateCommand();
 

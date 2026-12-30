@@ -94,6 +94,19 @@ namespace SQLSIVEV.Infrastructure.Utils {
 
         private static void Escribir(string mensaje, EventLogEntryType tipo, string origen) {
             try {
+                if (origen == SivevOrigen.LectorOBD) {
+                    // En estaciones donde aún falta instalar el origen OBD, conservar el evento en SIVEV.
+                    try {
+                        if (EventLog.LogNameFromSourceName(origen, ".").Equals(EventLogName, StringComparison.OrdinalIgnoreCase)) {
+                            EventLog.WriteEntry(origen, mensaje, tipo);
+                            return;
+                        }
+                    } catch (Exception ex) {
+                        Debug.WriteLine($"No se pudo usar {origen}: {ex.Message}");
+                    }
+                    mensaje = $"[{origen}] {mensaje}";
+                    origen = DefaultEventSource;
+                }
                 EventLog.WriteEntry(origen, mensaje, tipo);
             } catch (Exception ex) {
                 Debug.WriteLine($"No se pudo escribir en el log SIVEV: {ex.Message}"

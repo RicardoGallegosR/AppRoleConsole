@@ -40,6 +40,9 @@ namespace Apps_Visual.ObdAppGUI.Views {
         private float _fontSizeInicial;
         public VisualRegistroWindows _Visual;
         public int? ResultadoObdId { get; private set; }
+#if DEBUG
+        internal bool SimularHumos => R?.SimularHumosSinMonitores == true;
+#endif
         private RBGR randy;
         private InspeccionObd2Set R;
         private TaskCompletionSource<bool>? _tcsResultado;
@@ -78,6 +81,8 @@ namespace Apps_Visual.ObdAppGUI.Views {
 
         #region BTN Conectar
         private async void btnConectar_Click(object sender, EventArgs e) {
+            if (_leyendoObd)
+                return;
             R = null;
             
             tableLayoutPanel2.Visible = true;
@@ -88,20 +93,10 @@ namespace Apps_Visual.ObdAppGUI.Views {
             pbLecturaObd.Minimum = 0;
             pbLecturaObd.Maximum = 100;
             pbLecturaObd.Value = 0;
-            if (_leyendoObd)
+            if (_intentosConexion >= MAX_INTENTOS)
                 return;
 
-            if (_intentosConexion > MAX_INTENTOS) {
-                btnConectar.Enabled = false;
-                btnConectar.Text = "Sin intentos de conexión";
-                lblLecturaOBD.Text = $"Se agotaron los {MAX_INTENTOS} intentos de conexión SBD.";
-                var respuestaDefaulObd = new InspeccionObd2Set{
-                    Intentos = _intentosConexion,
-                    ConexionObd = false
-                };
-                await RSet(obd2: respuestaDefaulObd, visual: _Visual);
-                return;
-            }
+            _leyendoObd = true;
             btnConectar.Enabled = false;
             btnConectar.Visible = false;
 
@@ -110,19 +105,21 @@ namespace Apps_Visual.ObdAppGUI.Views {
                 lblLecturaOBD.Text = $"Credencial {_Visual.dvar18} ha conectando SBD (intento {_intentosConexion}/{MAX_INTENTOS}) de conexión - Placa: {_Visual.dvar19}";
                 await Task.Delay(300);
 
+                Elm327.IObdLogger? logger = null;
                 if (_Visual.dvar26) {
-                    var verificacionId = _Visual.dvar21.ToString().ToUpper();
-                    var placa = _Visual.dvar19.ToString().ToUpper();
-                    var centroServidor = _Visual.dvar12.ToString();
-                    
-                    
-                    var archivo = Logs.CrearRutaLogObd(placa, verificacionId, centroServidor);
-                    var logger = new ObdTxtLogger(archivo, verificacionId);
-                    logger.EncabezadoSesion(verificacionId: verificacionId, placa: placa);
-                    randy = new RBGR(logger);
-                } else {
-                    randy = new RBGR();
+                    try {
+                        string verificacionId = _Visual.dvar21.ToString().ToUpperInvariant();
+                        string placa = _Visual.dvar19.ToString().ToUpperInvariant();
+                        string archivo = Logs.CrearRutaLogObd(placa, verificacionId, _Visual.dvar12.ToString());
+                        var txt = new ObdTxtLogger(archivo, verificacionId);
+                        txt.EncabezadoSesion(verificacionId: verificacionId, placa: placa);
+                        txt.Info($"Intento {_intentosConexion}/{MAX_INTENTOS}");
+                        logger = txt;
+                    } catch (Exception ex) {
+                        SivevLogger.Warning($"No se pudo iniciar el archivo OBD: {ex.Message}", SivevOrigen.LectorOBD);
+                    }
                 }
+                randy = new RBGR(logger);
 
                 lblReporte.TextAlign = ContentAlignment.MiddleCenter;
                 
@@ -131,7 +128,7 @@ namespace Apps_Visual.ObdAppGUI.Views {
                 var rpmProgress = new Progress<int>(rpm =>{ActualizarRpm(rpm);});
                 var batteryProgress = new Progress<double>(volt =>{ActualizarBateria(volt); });
 
-                R = await Task.Run(() => randy.SpSetObd(progreso, porcentaje, rpmProgress, batteryProgress));
+                R = await Task.Run(() => randy.SpSetObd(progreso, porcentaje, rpmProgress, batteryProgress, intento: _intentosConexion));
                 R.Intentos = _intentosConexion;
                 R._VersionSoftware = _Visual.dvar29;
                 //Mostrar.Mensaje($"Resultado de SBD: {R.PIDS_Sup_01_20} - Placa: {_Visual.dvar19}");
@@ -140,28 +137,40 @@ namespace Apps_Visual.ObdAppGUI.Views {
                     UDS configuracion PRUEBAS:  
                 //*/
                 
+#if DEBUG
+                if (SimularHumos) {
+                    _tcsResultado?.TrySetResult(true);
+                    return;
+                }
+#endif
                 if (R.ConexionObd && R.Intentos <= MAX_INTENTOS) {
                     lblLecturaOBD.Text = $"Conexión OBD exitosa - Placa: {_Visual.dvar19} - Intento: {R.Intentos}";
                     await RSet(obd2: R, visual: _Visual);
 
                 }
-                if (!R.ConexionObd && R.Intentos <= MAX_INTENTOS) {
-                    lblLecturaOBD.Text = $"Conexión OBD fracasada - Placa: {_Visual.dvar19} - Intento: {R.Intentos}";
+                if (!R.ConexionObd && R.Intentos < MAX_INTENTOS) {
+                    lblLecturaOBD.Text = $"Lectura SBD incompleta. Intento {R.Intentos}/{MAX_INTENTOS}.";
+                    lblReporte.Text = string.IsNullOrWhiteSpace(R.Mensaje)
+                        ? "Revise la conexión y presione CONECTAR para reintentar."
+                        : $"{R.Mensaje}\r\nPresione CONECTAR para reintentar.";
+                }
+            } catch (Exception ex) {
+                lblLecturaOBD.Text = $"Error SBD (intento {_intentosConexion}/{MAX_INTENTOS}): {ex.Message}";
+                SivevLogger.Error($"Error SBD: {ex}", SivevOrigen.LectorOBD);
+            } finally {
+                _leyendoObd = false;
+#if DEBUG
+                // El intento simulado tampoco debe registrar una desconexión al agotar los intentos.
+                bool fallo = !SimularHumos && R?.ConexionObd != true;
+#else
+                bool fallo = R?.ConexionObd != true;
+#endif
+                if (!IsDisposed && !Disposing && fallo && _intentosConexion < MAX_INTENTOS) {
                     btnConectar.Enabled = true;
                     btnConectar.Visible = true;
                     btnConectar.Focus();
-
-                    lblReporte.Text =
-                "Localiza el conector de diagnóstico (DLC) del vehículo.\r\n\n" +
-                "Conecta el dispositivo SBD al DLC.\r\n\n" +
-                "Enciende el vehículo.\r\n\n" +
-                "Presiona \"CONECTAR\"";
                 }
-            } catch (Exception ex) {
-                lblLecturaOBD.Text = $"Error SBD (intento {_intentosConexion}/{MAX_INTENTOS}) de conexión: {ex.Message}";
-                SivevLogger.Error($"Error SBD (intento {_intentosConexion}/{MAX_INTENTOS}) de conexión: {ex.Message}");
-            } finally {
-                if (_intentosConexion >= MAX_INTENTOS && (R == null || !R.ConexionObd)) {
+                if (!IsDisposed && !Disposing && _intentosConexion >= MAX_INTENTOS && fallo) {
                     btnConectar.Enabled = false;
                     btnConectar.Visible = false;
                     btnConectar.Text = "Sin intentos";
@@ -172,8 +181,6 @@ namespace Apps_Visual.ObdAppGUI.Views {
                     };
                     await RSet(obd2: respuestaDefaulObd, visual: _Visual);
                 }
-                btnConectar.Focus();
-                await Task.Delay(5000);
             }
         }
 
@@ -204,20 +211,8 @@ namespace Apps_Visual.ObdAppGUI.Views {
                     var MesajeSQL = await repo.MensajeIdSQL(connApp, "RSet",  resultado.MensajeId, ct:ct);
                     var respuestaOBD = await repo.SpAppDatosVehiculoObdNewGetSetAsync(connApp, visual, ct);
 
-                    string titulo = "";
-                    if (respuestaOBD.ResultadoObdId == 3) {
-                        titulo = "Espere en la estación para realizar prueba de humos";
-                    } else if (respuestaOBD.ResultadoObdId == 7) {
-                        titulo = "AVANCE EL VEHICULO AL ÁREA DE PRUEBA";
-                    } else if (respuestaOBD.ResultadoObdId == 4) {
-                        titulo = "AVANCE EL VEHICULO AL ÁREA DE RESULTADOS";
-                    }else {
-                        titulo = MesajeSQL.Mensaje;
-                    }
-
-
                     var resultadoOBDII = new ResultadoOBDII {
-                        Titulo = $"{titulo}",
+                        Titulo = IndicacionResultado(respuestaOBD.ResultadoObdId, MesajeSQL.Mensaje),
                         Marca = respuestaOBD.Marca,
                         SubMarca = respuestaOBD.SubMarca,
                         Modelo = respuestaOBD.Modelo,
@@ -275,6 +270,13 @@ namespace Apps_Visual.ObdAppGUI.Views {
             }
         }
         #endregion
+        internal static string IndicacionResultado(int? resultadoObdId, string mensajeSql) => resultadoObdId switch {
+            3 => "Espere en la estación para realizar prueba de humos",
+            7 => "AVANCE EL VEHICULO AL ÁREA DE PRUEBA",
+            4 => "AVANCE EL VEHICULO AL ÁREA DE RESULTADOS",
+            _ => mensajeSql
+        };
+
         public Task<bool> EsperarResultadoAsync() {
             _tcsResultado = new TaskCompletionSource<bool>(
                 TaskCreationOptions.RunContinuationsAsynchronously

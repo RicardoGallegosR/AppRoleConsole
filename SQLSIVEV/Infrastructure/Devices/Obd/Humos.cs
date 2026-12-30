@@ -17,7 +17,12 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
     public sealed class Humos : IAsyncDisposable {
         public const int DuracionSegundos = 30;
         public const int IntervaloMuestreoMs = 500;
+        // Distribuir el objetivo de muestras entre la lectura inicial y la de cierre.
         public const int MuestrasObjetivo = DuracionSegundos * 1000 / IntervaloMuestreoMs;
+
+        public sealed class MedicionIncompletaException : Exception {
+            public MedicionIncompletaException(string motivo) : base(motivo) { }
+        }
         public const short RpmMinima = 2250;
         public const short RpmMaxima = 2750;
 
@@ -152,18 +157,21 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
 
                     SivevLogger.Information($"Humos. Lector detectado en {conexion.Puerto}.", SivevOrigen.LectorOBD);
                     progreso?.Report("Inicializando lector SBD...");
-                    Consultar(() => { elm.Initialize(showHeaders: false); return true; }, ct);
+                    Consultar(() => { elm.Initialize(showHeaders: true); return true; }, ct);
 
                     LeerIdentificacionLector(elm, dto, progreso, ct);
                     LeerIdentificacionVehiculo(elm, dto, progreso, ct);
 
-                    // Algunos métodos de modo 09 activan los headers CAN.
+                    // Con encabezados, las RPM se toman de la ECU del motor aunque respondan varias.
                     // Dejar el formato listo para las lecturas posteriores de RPM.
-                    string headers = Consultar(() => elm.ExecRaw("ATH0", 1500), ct);
+                    string headers = Consultar(() => elm.ExecRaw("ATH1", 1500), ct);
 
                     if (!headers.Split(new[] { '\r', '\n', '>' }, StringSplitOptions.RemoveEmptyEntries).Any(s => s.Trim().Equals("OK", StringComparison.OrdinalIgnoreCase))) {
-                        throw new InvalidOperationException("El lector no confirmó ATH0.");
+                        throw new InvalidOperationException("El lector no confirmó ATH1.");
                     }
+
+                    if (dto.TieneSBD && !SoportaRpm(dto))
+                        throw new MedicionIncompletaException("No se pudieron verificar las RPM. Revise el equipo de medición.");
 
                     _lectura = dto;
 
@@ -279,7 +287,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
 
         /// <summary>
         /// Ejecutar cuando comience la fase de medición, después de PrepararAsync.
-        /// Ventana fija de 30 segundos; objetivo de 2 muestras por segundo (60).
+        /// Ventana de al menos 30 segundos desde la primera lectura válida hasta la de cierre.
         /// No califica el resultado visual ni guarda en SQL.
         /// </summary>
         public Task<LecturaHumosDto> SpSetHumosAsync(IProgress<string>? progreso = null, IProgress<int>? porcentaje = null, IProgress<short?>? rpmProgress = null, IProgress<decimal?>? batteryProgress = null, CancellationToken ct = default,
@@ -291,6 +299,8 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                 try {
                     TomarLecturas(elm, dto, progreso, porcentaje, rpmProgress, batteryProgress,
                         ct, inicioMuestreo, muestrasProgress);
+                    ct.ThrowIfCancellationRequested();
+                    dto.MuestreoCompleto = true;
                     return dto;
 
                 } catch (OperationCanceledException) {
@@ -310,125 +320,84 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         private static void TomarLecturas(Elm327 elm, LecturaHumosDto dto, IProgress<string>? progreso, IProgress<int>? porcentaje, IProgress<short?>? rpmProgress, IProgress<decimal?>? batteryProgress, CancellationToken ct,
             IProgress<long>? inicioMuestreo, IProgress<int>? muestrasProgress) {
 
-            const int duracionMs = DuracionSegundos * 1000;
-            const int intervaloMs = IntervaloMuestreoMs;
-
-            bool soportaRpm = SoportaRpm(dto);
+            dto.MuestreoCompleto = false;
             dto.Lecturas.Clear();
-
-            int intentos = 0, sinVoltaje = 0, rpmValidas = 0, rpmEnRango = 0;
-            int fueraVentana = 0;
-            long duracionAcumuladaMs = 0, cicloMaximoMs = 0;
+            if (!SoportaRpm(dto))
+                throw new MedicionIncompletaException("No se pudieron verificar las RPM. Revise el equipo de medición.");
 
             porcentaje?.Report(0);
             muestrasProgress?.Report(0);
-            progreso?.Report(soportaRpm
-                ? "Iniciando lectura de RPM y voltaje (objetivo 2 Hz)."
-                : "RPM no disponible mediante OBD; se intentará obtener voltaje.");
-
-            ct.ThrowIfCancellationRequested();
-
-            // Una sola referencia monotónica para el backend y el reloj del UserControl.
-            long marcaInicio = Stopwatch.GetTimestamp();
-            long TranscurridoMs() => (long)Stopwatch.GetElapsedTime(marcaInicio).TotalMilliseconds;
-            inicioMuestreo?.Report(marcaInicio);
-
-            while (TranscurridoMs() < duracionMs && intentos < MuestrasObjetivo) {
+            var ventana = new VentanaRpm();
+            long aceleracion = Stopwatch.GetTimestamp();
+            const double intervaloMs = (double)DuracionSegundos * 1000 / (MuestrasObjetivo - 1);
+            while (true) {
                 ct.ThrowIfCancellationRequested();
-                long inicioCiclo = TranscurridoMs();
-                intentos++;
+                long ciclo = Stopwatch.GetTimestamp();
+                decimal? rpm = Consultar(() => elm.ReadRpmDecimal(), ct);
+                long marca = Stopwatch.GetTimestamp();
+                DateTime fecha = DateTime.Now;
+                rpmProgress?.Report((short?)rpm);
 
-                // El puerto es serial: no ejecutar 010C y ATRV simultáneamente.
-                short? rpm = soportaRpm ? Consultar(() => elm.ReadRpmShort(), ct) : null;
-
-                // No iniciar otra consulta después del plazo.
-                if (TranscurridoMs() >= duracionMs) {
-                    fueraVentana++;
-                    break;
+                // La cuenta regresiva indica cuándo acelerar, no acredita RPM.
+                if (dto.Lecturas.Count == 0 && rpm.HasValue && rpm < RpmMinima &&
+                    Stopwatch.GetElapsedTime(aceleracion, marca).TotalSeconds < 10) {
+                    if (ct.WaitHandle.WaitOne(IntervaloMuestreoMs))
+                        ct.ThrowIfCancellationRequested();
+                    continue;
                 }
+                bool completa = ventana.Registrar(marca, rpm);
+                if (dto.Lecturas.Count == 0)
+                    inicioMuestreo?.Report(marca);
 
+                // El TVP requiere voltaje en cada fila. No inventar valores ni omitir RPM en silencio.
                 decimal? voltaje = Consultar(() => elm.ReadVoltageDecimal(), ct);
-                DateTime fechaLectura = DateTime.Now;
-                long finCiclo = TranscurridoMs();
-
-                // Una respuesta tardía no se guarda como parte de los 30 segundos.
-                if (finCiclo >= duracionMs) {
-                    fueraVentana++;
-                    break;
-                }
-
-                long duracionCiclo = finCiclo - inicioCiclo;
-                duracionAcumuladaMs += duracionCiclo;
-                cicloMaximoMs = Math.Max(cicloMaximoMs, duracionCiclo);
-
-                rpmProgress?.Report(rpm);
                 batteryProgress?.Report(voltaje);
+                if (voltaje is not (> 0m and <= 999.999m))
+                    throw new MedicionIncompletaException("Medición incompleta. Revise la conexión del equipo.");
 
-                // El DTO actual exige voltaje decimal. No inventar 0 V.
-                // RPM sí puede quedar null; nunca sustituir una muestra faltante.
-                if (voltaje.HasValue && voltaje.Value >= 0m && voltaje.Value <= 999.999m) {
-                    dto.Lecturas.Add(new LecturaSbdDto {
-                        Fecha = fechaLectura,
-                        RPM = rpm,
-                        voltaje = decimal.Round(voltaje.Value, 3)
-                    });
+                dto.Lecturas.Add(new LecturaSbdDto {
+                    Fecha = fecha,
+                    RPM = (short?)rpm,
+                    voltaje = decimal.Round(voltaje.Value, 3)
+                });
+                muestrasProgress?.Report(dto.Lecturas.Count);
+                if (completa)
+                    break;
 
-                    if (rpm.HasValue) {
-                        rpmValidas++;
-                        if (RpmEnRango(rpm) == true)
-                            rpmEnRango++;
-                    }
-
-                    muestrasProgress?.Report(dto.Lecturas.Count);
-                } else {
-                    sinVoltaje++;
-                    SivevLogger.Warning(
-                        $"Humos. Muestra omitida por voltaje ausente o inválido. RPM: {rpm?.ToString() ?? "NULL"}.",
-                        SivevOrigen.Humos);
-                }
-
-                porcentaje?.Report((int)Math.Min(99, TranscurridoMs() * 100L / duracionMs));
-
-                // Frecuencia máxima objetivo: un nuevo intento cada 500 ms.
-                // Restar el tiempo de comunicación. Si tardó más de 500 ms, no
-                // lanzar comandos en paralelo ni acumular intentos pendientes.
-                long siguienteCiclo = Math.Min(duracionMs, inicioCiclo + intervaloMs);
-                int espera = (int)Math.Max(0, siguienteCiclo - TranscurridoMs());
-
+                porcentaje?.Report((int)(ventana.Transcurrido.TotalSeconds * 100 / DuracionSegundos));
+                // El último intervalo también debe terminar con una lectura real.
+                int espera = (int)Math.Ceiling(intervaloMs - Stopwatch.GetElapsedTime(ciclo).TotalMilliseconds);
                 if (espera > 0 && ct.WaitHandle.WaitOne(espera))
                     ct.ThrowIfCancellationRequested();
             }
-
-            // Aunque se alcancen los 60 intentos, respetar la ventana de 30 s.
-            int esperaFinal = (int)Math.Max(0, duracionMs - TranscurridoMs());
-            if (esperaFinal > 0 && ct.WaitHandle.WaitOne(esperaFinal))
-                ct.ThrowIfCancellationRequested();
-
             ct.ThrowIfCancellationRequested();
             porcentaje?.Report(100);
-
-            int ciclosCompletos = intentos - fueraVentana;
-            double promedioMs = ciclosCompletos > 0
-                ? (double)duracionAcumuladaMs / ciclosCompletos
-                : 0;
-
-            string resumen = $"Muestreo terminado. Objetivo: {MuestrasObjetivo}; " +
-                $"intentos: {intentos}; filas: {dto.Lecturas.Count}; " +
-                $"RPM válidas registradas: {rpmValidas}; en rango: {rpmEnRango}; " +
-                $"sin voltaje: {sinVoltaje}; fuera de ventana: {fueraVentana}; " +
-                $"ciclo medio: {promedioMs:0} ms; máximo: {cicloMaximoMs} ms.";
-
-            SivevLogger.Information($"Humos. {resumen}", SivevOrigen.Humos);
-
-            if (dto.Lecturas.Count < MuestrasObjetivo)
-                SivevLogger.Warning(
-                    $"Humos. Se obtuvieron {dto.Lecturas.Count} de {MuestrasObjetivo} muestras objetivo; revisar tiempos y respuestas del lector.",
-                    SivevOrigen.Humos);
-
-            if (dto.Lecturas.Count == 0 || (soportaRpm && rpmValidas == 0))
-                SivevLogger.Warning("Humos. No hay evidencia suficiente de lectura; revisar antes de calificar.", SivevOrigen.Humos);
-
+            string resumen = $"Humos. {dto.Lecturas.Count} muestras en rango durante {ventana.Transcurrido.TotalSeconds:F2} s.";
+            SivevLogger.Information(resumen, SivevOrigen.Humos);
             progreso?.Report(resumen);
+        }
+
+        internal sealed class VentanaRpm {
+            private long? inicio;
+            private long anterior;
+            public TimeSpan Transcurrido { get; private set; }
+
+            public bool Registrar(long marca, decimal? rpm) {
+                if (!rpm.HasValue)
+                    throw new MedicionIncompletaException("Se perdió la lectura de RPM. Revise la conexión.");
+                if (rpm < RpmMinima || rpm > RpmMaxima)
+                    throw new MedicionIncompletaException($"Mantenga entre {RpmMinima:N0} y {RpmMaxima:N0} RPM durante toda la prueba.");
+
+                // Tolerancia técnica: hasta dos intervalos de muestreo entre lecturas consecutivas.
+                if (inicio.HasValue && (marca <= anterior || Stopwatch.GetElapsedTime(anterior, marca).TotalMilliseconds > 2 * IntervaloMuestreoMs)) {
+                    throw new MedicionIncompletaException("Se interrumpió la medición de RPM. Revise la conexión.");
+                }
+
+                inicio ??= marca;
+                anterior = marca;
+                Transcurrido = Stopwatch.GetElapsedTime(inicio.Value, marca);
+                return Transcurrido.TotalSeconds >= DuracionSegundos;
+            }
         }
 
         #endregion

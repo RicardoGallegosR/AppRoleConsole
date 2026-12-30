@@ -35,6 +35,7 @@ namespace SQLSIVEV.Domain.Models {
 
         // Identificación del SBD del vehículo
         public bool TieneSBD { get; set; }
+        public bool MuestreoCompleto { get; internal set; }
         public string VinObd { get; set; } = string.Empty;
         public string CalId { get; set; } = string.Empty;
         public string CVN { get; set; } = string.Empty;
@@ -473,15 +474,18 @@ namespace SQLSIVEV.Domain.Models {
 
     public sealed class InspeccionObd2Set {
         public bool ConexionObd { get; set; } = false;
+#if DEBUG
+        public bool SimularHumosSinMonitores { get; internal set; }
+#endif
         public string? VehiculoId { get; set; } = "DESCONOCIDO";
         public decimal? CCM { get; set; } = 0;
-        public int? WarmUpsDesdeBorrado { get; set; } = 0;
+        public int? WarmUpsDesdeBorrado { get; set; }
         public byte? NEV { get; set; } = 0;
         public short? TR { get; set; } = 0;
         public string? ProtocoloObd { get; set; } = "DESCONOCIDO";
         public int Intentos { get; set; } = 0;
-        public byte? Mil { get; set; } = 0;
-        public byte? Fallas { get; set; } = 0;
+        public byte? Mil { get; set; }
+        public byte? Fallas { get; set; }
         public string? CodigoError { get; set; } = "DESCONOCIDO";
         public string? CodigoErrorPendiente { get; set; } = "DESCONOCIDO";
         public string? CodigoErrorPermanente { get; set; } = "DESCONOCIDO";
@@ -514,8 +518,8 @@ namespace SQLSIVEV.Domain.Models {
         public short? RpmCheck { get; set; } = 0;
         public bool? LeeMonitores { get; set; } = false;
         public bool? LeeDtc { get; set; } = false;
-        public bool? LeeDtcPend { get; set; } = false;
-        public bool? LeeDtcPerm { get; set; } = false;
+        public bool? LeeDtcPend { get; set; }
+        public bool? LeeDtcPerm { get; set; }
         public bool? LeeVin { get; set; } = false;
         public short? CodigoProtocolo { get; set; }
         public short? VelVeh { get; set; } = 0;
@@ -527,10 +531,10 @@ namespace SQLSIVEV.Domain.Models {
         public short? Pres_Baro { get; set; } = 0;
         public string? FuelType { get; set; } = "DESCONOCIDO";
         public byte? Combustible0151Id { get; set; } = 0;
-        public int? Dist_MIL_On { get; set; } = 0;
-        public int? Dist_Borrado_DTC { get; set; } = 0;
-        public int? Tpo_MIL_On { get; set; } = 0;
-        public int? Tpo_Borrado_DTC { get; set; } = 0;
+        public int? Dist_MIL_On { get; set; }
+        public int? Dist_Borrado_DTC { get; set; }
+        public int? Tpo_MIL_On { get; set; }
+        public int? Tpo_Borrado_DTC { get; set; }
         public byte? Combustible0907Id { get; set; } = 0;
         public string? Dir_ECU { get; set; } = "DESCONOCIDO";
         public int? EcuAddressInt { get; set; } = 0;

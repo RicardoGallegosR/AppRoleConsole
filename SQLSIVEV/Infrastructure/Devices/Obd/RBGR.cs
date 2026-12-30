@@ -14,16 +14,16 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
 
         #region Declaración de Variables
 
-        private int? _rpm, _rpmOff, _rpmOn,  _distMilKm, _distSinceClrKm, _runTimeMilMin, _timeSinceClr, _fallas03, _OperacionMotor, _WarmUpsDesdeBorrado,
+        private int? _rpm, _rpmOff, _rpmOn,  _distMilKm, _distSinceClrKm, _runTimeMilMin, _timeSinceClr, _OperacionMotor, _WarmUpsDesdeBorrado,
             _EcuAddressInt, _ID_Calib, _ReadCvnMessageCount, _TiempoMotorEnMarchaSeg;
         private uint ? _odometro;
         private short? _vel, _BarometricPressure, _IatC, _IatCCoolantTempC;
-        private int _baud = 38400, _readTimeoutMs = 6000, _writeTimeoutMs = 1200, _fallas07,_fallas0A, cnt03, cnt07, cnt0A;
+        private int _baud = 38400, _readTimeoutMs = 6000, _writeTimeoutMs = 1200;
         private static string SafeStr(object? x, string empty = "—") => x == null ? empty : x.ToString() ?? empty;
         private string _port = ""//"COM4"
             , _vin = string.Empty, _calJoined = string.Empty;
-        private string? _FuelType = string.Empty, _EcuAddress = string.Empty, _NormativaObdVehiculo = string.Empty, _dtcList03 = string.Empty, _dtcList07 = string.Empty, _dtcList0A = string.Empty, 
-            _protocolo = string.Empty, _cvn = string.Empty, _ReadCvnsRobusto = string.Empty, _Trama = string.Empty;
+        private string? _FuelType = string.Empty, _EcuAddress = string.Empty, _NormativaObdVehiculo = string.Empty,
+            _protocolo = string.Empty, _cvn = string.Empty, _ReadCvnsRobusto = string.Empty;
         private string[] _cal= Array.Empty<string>();
         private string[] expected = {
             "MISFIRE_MONITORING",
@@ -44,11 +44,10 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
             "AC_REFRIGERANT_MONITORING"
         };
         private byte? _EmissionCode,_IntFuelType,_IntTipoCombustible0907, _fallas,_intNormativaObdVehiculo;
-        private bool? _MilOn = false, _LeeDtcConfirmados = false, _LeeDtcPendientes = false, _LeeDtcPermanentes = false;
         private bool _vinFromObd = false, _leeMonitores;
         private double? _StftB1,_LtftB1,_MafGs,_MafKgH,_Tps,_TimingAdvance,_O2S1_V,_O2S2_V, _FuelLevel,_vOff, _CCM,_vOn;
         private IReadOnlyList<int> _Pids_01_20 = Array.Empty<int>(), _Pids_21_40 = Array.Empty<int>(), _Pids_41_60 = Array.Empty<int>();
-        private readonly IObdLogger _logger;
+        private readonly IObdLogger? _logger;
         #endregion
 
 
@@ -178,7 +177,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
 
 
         #region Clase produccion 
-        public InspeccionObd2Set SpSetObd(IProgress<string>? progreso = null, IProgress<int>? porcentaje = null, IProgress<int>? rpmProgress = null, IProgress<double> batteryProgress = null) {
+        public InspeccionObd2Set SpSetObd(IProgress<string>? progreso = null, IProgress<int>? porcentaje = null, IProgress<int>? rpmProgress = null, IProgress<double> batteryProgress = null, int intento = 1) {
             InspeccionObd2Set p1 = new();
             var errores = new Dictionary<string, string>();
             int i = 0;
@@ -188,14 +187,16 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                     _port = DetectarPuertoElm327(progreso);
                 }
 
+                string etapa = "conexión";
+                Elm327? lector = null;
                 try {
-                    using (var elm = new Elm327(portName: _port, baud: _baud, readTimeoutMs: _readTimeoutMs, writeTimeoutMs: _writeTimeoutMs, logger: _logger)) {
+                    using (var elm = lector = new Elm327(portName: _port, baud: _baud, readTimeoutMs: _readTimeoutMs, writeTimeoutMs: _writeTimeoutMs, logger: _logger)) {
                         SivevLogger.Information($"Iniciando lectura OBD en puerto {_port} a {_baud} baudios.");
                         progreso?.Report($"Iniciando lectura OBD");
 
                         elm.Open();
                         progreso?.Report($"Abriendo puerto");
-                        elm.Initialize(showHeaders: false);
+                        elm.Initialize(showHeaders: true);
                         SivevLogger.Information($"Puerto abierto e inicializado. Identificando protocolo de comunicación...");
                         progreso?.Report($"Identificando protocolo de comunicación");
                         //_protocolo = elm.WaitAndGetProtocolText(); //0100
@@ -240,40 +241,24 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                         //SivevLogger.Information($"Voltage leída: {_vOn?.ToString() ?? "null"} V.");
 
                         porcentaje?.Report(i++);
-                        //_dtcList03 = LeerYUnirDtcs("GET_DTC", () => elm.ReadStoredDtcs(), errores, out cnt03);
-                        p1.CodigoError = LeerYUnirDtcs("GET_DTC", () => elm.ReadStoredDtcs(), errores, out cnt03) ?? "No se realizo lectura";
-                        //rpmProgress?.Report(TryQuery<int?>("RPM", () => elm.ReadRpm(), null, errores) ?? 0);
-                        //batteryProgress?.Report(TryQuery<double?>("VOLTAGE", () => elm.ReadVoltage(), null, errores) ?? 0.0);
+                        // Los encabezados separan las respuestas de cada ECU.
+                        elm.ExecRaw("ATH1", 1000);
+                        elm.ExecRaw("ATCAF1", 1000);
+                        etapa = "03";
+                        p1.CodigoError = LeerYUnirDtcs("GET_DTC", () => elm.ReadStoredDtcs(), errores, out int cnt03);
 
                         porcentaje?.Report(i++);
-                        //_dtcList07 = LeerYUnirDtcs("GET_CURRENT_DTC", () => elm.ReadCurrentDtcs(), errores, out cnt07);
-                        p1.CodigoErrorPendiente = LeerYUnirDtcs("GET_CURRENT_DTC", () => elm.ReadCurrentDtcs(), errores, out cnt07) ?? "No se realizo lectura";
-                        //rpmProgress?.Report(TryQuery<int?>("RPM", () => elm.ReadRpm(), null, errores) ?? 0);
-                        //batteryProgress?.Report(TryQuery<double?>("VOLTAGE", () => elm.ReadVoltage(), null, errores) ?? 0.0);
+                        etapa = "07";
+                        p1.CodigoErrorPendiente = LeerYUnirDtcs("GET_CURRENT_DTC", () => elm.ReadCurrentDtcs(), errores, out int cnt07);
 
                         porcentaje?.Report(i++);
-                        //_dtcList0A = LeerYUnirDtcs("GET_PERMANENT_DTC", () => elm.ReadPermanentDtcs(), errores, out cnt0A);
-                        p1.CodigoErrorPermanente = LeerYUnirDtcs("GET_PERMANENT_DTC", () => elm.ReadPermanentDtcs(), errores, out cnt0A) ?? "No se realizo lectura";
-                        //rpmProgress?.Report(TryQuery<int?>("RPM", () => elm.ReadRpm(), null, errores) ?? 0);
-                        //batteryProgress?.Report(TryQuery<double?>("VOLTAGE", () => elm.ReadVoltage(), null, errores) ?? 0.0);   
+                        etapa = "0A";
+                        p1.CodigoErrorPermanente = LeerYUnirDtcs("GET_PERMANENT_DTC", () => elm.ReadPermanentDtcs(), errores, out int cnt0A);
+                        etapa = "datos complementarios";
+                        p1.LeeDtc = cnt03 > 0;
+                        p1.LeeDtcPend = cnt07 < 0 ? null : cnt07 > 0;
+                        p1.LeeDtcPerm = cnt0A < 0 ? null : cnt0A > 0;
 
-                        porcentaje?.Report(i++);
-                        _LeeDtcConfirmados = cnt03 > 0;
-                        
-                        //rpmProgress?.Report(TryQuery<int?>("RPM", () => elm.ReadRpm(), null, errores) ?? 0);
-                        //batteryProgress?.Report(TryQuery<double?>("VOLTAGE", () => elm.ReadVoltage(), null, errores) ?? 0.0);
-
-                        porcentaje?.Report(i++);
-                        _LeeDtcPendientes = cnt07 > 0;
-                        //rpmProgress?.Report(TryQuery<int?>("RPM", () => elm.ReadRpm(), null, errores) ?? 0);
-                        //batteryProgress?.Report(TryQuery<double?>("VOLTAGE", () => elm.ReadVoltage(), null, errores) ?? 0.0);
-
-                        porcentaje?.Report(i++);
-                        _LeeDtcPermanentes = cnt0A > 0;
-
-                        p1.LeeDtc = _LeeDtcConfirmados;
-                        p1.LeeDtcPend = _LeeDtcPendientes;
-                        p1.LeeDtcPerm = _LeeDtcPermanentes;
                         //rpmProgress?.Report(TryQuery<int?>("RPM", () => elm.ReadRpm(), null, errores) ?? 0);
                         //batteryProgress?.Report(TryQuery<double?>("VOLTAGE", () => elm.ReadVoltage(), null, errores) ?? 0.0);
 
@@ -321,7 +306,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
 
                         porcentaje?.Report(i++);
                         //_WarmUpsDesdeBorrado = TryQuery<int?>("WarmUpsDesdeBorrado", () => elm.WarmUpsSinceCodesCleared(), null, errores);//0130
-                        p1.WarmUpsDesdeBorrado = TryQuery<int?>("WarmUpsDesdeBorrado", () => elm.WarmUpsSinceCodesCleared(), null, errores) ?? -1;
+                        p1.WarmUpsDesdeBorrado = TryQuery<int?>("WarmUpsDesdeBorrado", () => elm.WarmUpsSinceCodesCleared(), null, errores);
                         //rpmProgress?.Report(TryQuery<int?>("RPM", () => elm.ReadRpm(), null, errores) ?? 0);
                         //batteryProgress?.Report(TryQuery<double?>("VOLTAGE", () => elm.ReadVoltage(), null, errores) ?? 0.0);   
                         //SivevLogger.Information($"PID 0130.- Número de ciclos de calentamiento desde el último borrado de DTC: {_WarmUpsDesdeBorrado?.ToString() ?? "null"}.");
@@ -330,46 +315,30 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                         porcentaje?.Report(i++);
                         //rpmProgress?.Report(TryQuery<int?>("RPM", () => elm.ReadRpm(), null, errores) ?? 0);
                         //batteryProgress?.Report(TryQuery<double?>("VOLTAGE", () => elm.ReadVoltage(), null, errores) ?? 0.0);
-                        var status = TryQuery<Elm327.MonitorStatus?>("STATUS PID 0101", () => elm.ReadStatus(), null, errores);
-                        
-                        porcentaje?.Report(i++);
-                        if (status is { } st) {
-                            foreach (var name in expected) {
-                                if (!st.Monitors.ContainsKey(name))
-                                    st.Monitors[name] = (false, false);
+                        etapa = "0101";
+                        var status = elm.LeerEstadoRequerido();
+                        etapa = "validación MIL y DTC";
+                        ValidarDiagnostico(p1, status, cnt03);
+#if DEBUG
+                        if (p1.SimularHumosSinMonitores) {
+                            string aviso = $"[DEBUG][EMULADOR] Sin monitores soportados. Intento {intento}, puerto {_port}, MIL={p1.Mil}, DTC={cnt03}. Se simula humos sin dictamen ni captura SQL de OBD/humos.";
+                            SivevLogger.Warning(aviso, SivevOrigen.LectorOBD);
+                            try {
+                                _logger?.Info(aviso);
+                            } catch (Exception ex) {
+                                SivevLogger.Warning($"[DEBUG][EMULADOR] Falló la bitácora de sesión: {ex.Message}", SivevOrigen.LectorOBD);
                             }
-
-                            var sb = new System.Text.StringBuilder(256);
-                            sb.Append("PID_0101|");
-                            sb.Append("MIL=").Append(st.MIL ? "1" : "0").Append("|");
-                            sb.Append("DTC=").Append(st.DtcCount).Append("|");
-
-                            // 2) Procesar monitores (si lo necesitas) --Agregar un Log en el futuro
-                            if (st.Monitors.Count > 0) {
-                                foreach (var kv in st.Monitors.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase)) {
-                                    var (avail, comp) = kv.Value;
-                                    string sAvail = avail ? "DISPONIBLE" : "NO DISPONIBLE";
-                                    string sComp  = comp  ? "COMPLETO"   : "NO COMPLETO";
-                                }
-                            }
-                            _Trama = sb.ToString();
-                            _MilOn = st.MIL;
-                            _fallas03 = st.DtcCount;
-                            //porcentaje?.Report(90);
-                        } else {
-                            _MilOn = null;
-                            _fallas03 = null;
+                            return p1;
                         }
+#endif
+                        etapa = "datos complementarios";
+                        porcentaje?.Report(i++);
 
                         var monitorCodes = new Dictionary<string, byte?>(StringComparer.OrdinalIgnoreCase);
                         foreach (var name in expected) {
-                            if (status != null && status.Monitors.TryGetValue(name, out var tuple)) {
-                                monitorCodes[name] = MapMonitorCode(tuple);
-                            } else {
-                                monitorCodes[name] = 0;
-                            }
+                            monitorCodes[name] = status.Monitors.TryGetValue(name, out var tuple)
+                                ? MapMonitorCode(tuple) : (byte)0;
                         }
-
 
                         p1.Sdciic = monitorCodes["MISFIRE_MONITORING"] ?? 0;           // Misfire
                         p1.Sc = monitorCodes["FUEL_SYSTEM_MONITORING"] ?? 0;           // Fuel System
@@ -386,8 +355,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                         p1.Scso = monitorCodes["OXYGEN_SENSOR_HEATER_MONITORING"] ?? 0; // Oxygen Sensor Heater
 
                         porcentaje?.Report(i++);
-                        //_leeMonitores = (status != null);
-                        p1.LeeMonitores = (status != null);
+
                         //rpmProgress?.Report(TryQuery<int?>("RPM", () => elm.ReadRpm(), null, errores) ?? 0);
                         //batteryProgress?.Report(TryQuery<double?>("VOLTAGE", () => elm.ReadVoltage(), null, errores) ?? 0.0);
                         /////////////////////////////////////////////////////////////////////////////////////////////////
@@ -566,8 +534,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                         //SivevLogger.Information($"PID 01A6.- Odómetro: {_odometro?.ToString() ?? "null"} km.");
 
                         porcentaje?.Report(i++);
-                        //_fallas = ContarPxxxxUnicos(_dtcList03);
-                        p1.Fallas = ContarPxxxxUnicos(_dtcList03);
+
                         //rpmProgress?.Report(TryQuery<int?>("RPM", () => elm.ReadRpm(), null, errores) ?? 0);
                         //batteryProgress?.Report(TryQuery<double?>("VOLTAGE", () => elm.ReadVoltage(), null, errores) ?? 0.0);
 
@@ -684,95 +651,24 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                         }
                         p1.ConexionObd = true;
                         return p1;
-                            /*new InspeccionObd2Set {
-                            ConexionObd = true,
-                            VehiculoId = _vin ?? "No se realizo lectura",
-                            ProtocoloObd = _protocolo ?? "No se realizo lectura",
-
-                            CodigoError = _dtcList03 ?? "No se realizo lectura",
-                            CodigoErrorPendiente = _dtcList07 ?? "No se realizo lectura",
-                            CodigoErrorPermanente = _dtcList0A ?? "No se realizo lectura",
-                            
-                            Mil = _MilOn.HasValue ? (_MilOn.Value ? (byte)1 : (byte)0) : (byte)0,
-                            Fallas = _fallas,
-                            Sdciic = monitorCodes["MISFIRE_MONITORING"] ?? 0,           // Misfire
-                            Sc = monitorCodes["FUEL_SYSTEM_MONITORING"] ?? 0,           // Fuel System
-                            Sci = monitorCodes["COMPONENT_MONITORING"] ?? 0,            // Components
-                            Secc = monitorCodes["CATALYST_MONITORING"] ?? 0,            // Catalyst
-                            Sccc = monitorCodes["HEATED_CATALYST_MONITORING"] ?? 0,     // Heated Catalyst
-                            Se = monitorCodes["EVAPORATIVE_SYSTEM_MONITORING"] ?? 0,    // Evaporative System
-                            Ssa = monitorCodes["SECONDARY_AIR_SYSTEM_MONITORING"] ?? 0, // Secondary Air System
-
-                            // aquí es donde estaba el desajuste:
-                            Sfaa = monitorCodes["AC_REFRIGERANT_MONITORING"] ?? 0,       // A/C Refrigerant
-                            Srge = monitorCodes["EGR_VVT_SYSTEM_MONITORING"] ?? 0,       // EGR System
-                            Sso = monitorCodes["OXYGEN_SENSOR_MONITORING"] ?? 0,         // Oxygen Sensor
-                            Scso = monitorCodes["OXYGEN_SENSOR_HEATER_MONITORING"] ?? 0, // Oxygen Sensor Heater
-
-                            
-                            LeeMonitores = _leeMonitores,
-                            LeeDtc = _LeeDtcConfirmados,
-                            LeeDtcPend = _LeeDtcPendientes,
-                            LeeDtcPerm = _LeeDtcPermanentes,
-                            LeeVin = _vinFromObd,
-                            VoltsSwOn = _vOn.HasValue ? (decimal?)_vOn.Value : (decimal?)(-1m),
-                            RpmOn = _rpm.HasValue ? (short?)_rpm.Value : (short?)(-1),
-                            
-
-                            // NUEVOS VALORES :D
-                            Dist_MIL_On = _distMilKm ?? -1,
-                            Dist_Borrado_DTC = _distSinceClrKm ?? -1,
-                            TiempoDeArranque = _OperacionMotor ?? -1,
-                            Tpo_Borrado_DTC = _timeSinceClr ?? -1,
-
-                            //NumVerifCalib = "",
-                            IDs_Adic = string.Join(" || ", _cal) ?? "No se realizo lectura",
-
-                            // Más valores instruidos por Toñin GALVAN 
-                            CCM = _CCM.HasValue ? (decimal?)_CCM.Value : (decimal?)(0m),
-                            WarmUpsDesdeBorrado = _WarmUpsDesdeBorrado.HasValue ? _WarmUpsDesdeBorrado.Value : (0),
-                            NEV = _intNormativaObdVehiculo.HasValue ? (byte?)_intNormativaObdVehiculo.Value : (byte?)(0),
-                            TR = _IatCCoolantTempC ?? 0,
-                            STFT_B1 = _StftB1.HasValue ? (decimal?)_StftB1.Value : (decimal?)(0m),
-                            LTFT_B1 = _LtftB1.HasValue ? (decimal?)_LtftB1.Value : (decimal?)(0m),
-                            IAT = _IatC.HasValue ? (short?)_IatC.Value : (short?)(-1),
-                            MAF = _MafGs.HasValue ? (decimal?)_MafGs.Value : (decimal?)(0m),
-                            MafKgH = _MafKgH.HasValue ? (decimal?)_MafKgH.Value : (decimal?)(0m),
-                            TPS = _Tps.HasValue ? (decimal?)_Tps.Value : (decimal?)(0m),
-                            AvanceEnc = _TimingAdvance.HasValue ? (decimal?)_TimingAdvance.Value : (decimal?)(0m),
-                            VelVeh = _vel ?? -1,
-                            Volt_O2 = _O2S1_V.HasValue ? (decimal?)_O2S1_V.Value : (decimal?)(0m),
-                            Volt_O2_S2 = _O2S2_V.HasValue ? (decimal?)_O2S2_V.Value : (decimal?)(0m),
-                            NivelComb = _FuelLevel.HasValue ? (decimal?)_FuelLevel.Value : (decimal?)(0m),
-                            Pres_Baro = _BarometricPressure ?? -1,
-                            FuelType = _FuelType ?? "No se realizo lectura",
-                            Combustible0151Id = _IntFuelType ?? 0,
-                            Combustible0907Id = _IntTipoCombustible0907 ?? 0,
-                            Dir_ECU = _EcuAddress ?? "No se realizo lectura",
-                            EcuAddressInt = _EcuAddressInt,
-                            Req_Emisiones = _EmissionCode ?? 0,
-
-                            PIDS_Sup_01_20 = string.Join(" || ", _Pids_01_20),
-                            PIDS_Sup_21_40 = string.Join(" || ", _Pids_21_40),
-                            PIDS_Sup_41_60 = string.Join(" || ", _Pids_41_60),
-                            Odometro = _odometro,
-                            ID_Calib = _ID_Calib ?? 0,
-                            ReadCvnMessageCount = _ReadCvnMessageCount ?? 0,
-                            ReadCvnsRobusto = _ReadCvnsRobusto ?? "No se realizo lectura",
-                            TramaPid0101 = _Trama ?? "No se realizo lectura",
-                            TiempoMotorEnMarchaSeg = _TiempoMotorEnMarchaSeg ?? 0,
-                            
-                        };
-                       //*/
                     }
+                } catch (InvalidDataException ex) {
+                    RegistrarFalloObd(lector, etapa, intento, ex, errores);
+                    return new InspeccionObd2Set {
+#if DEBUG
+                        Mensaje = ex.Message
+#else
+                        Mensaje = "El vehículo respondió con información incompleta. Solicite asistencia."
+#endif
+                    };
                 } catch (Exception exPuerto) {
-                    SivevLogger.Warning($"Falló el puerto actual '{_port}'. Se intentará redetectar. Detalle: {exPuerto.Message}", SivevOrigen.LectorOBD);
+                    RegistrarFalloObd(lector, etapa, intento, exPuerto, errores);
                     p1.ConexionObd = false;
                     p1.Mensaje = $"Error en lectura SBD: {exPuerto.Message}";
                     return p1;
                 }
             } catch (Exception ex) {
-                SivevLogger.Error($"Error en la lectura de los COM en SpSetObd: {ex.Message}", SivevOrigen.LectorOBD);
+                RegistrarFalloObd(null, "detección del puerto", intento, ex, errores);
                 //throw;
                 p1.ConexionObd = false;
                 p1.Mensaje = $"Error en la lectura de los COM en SpSetObd: {ex.Message}";
@@ -784,14 +680,67 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
 
         #region utils
 
-        private string LeerYUnirDtcs(string nombreLectura, Func<List<string>?> lector, Dictionary<string, string> errores, out int cantidad) {
-            var lista = TryQuery<List<string>?>(nombreLectura, lector, null, errores) ?? new List<string>();
-            cantidad = lista.Count;
+        private void RegistrarFalloObd(Elm327? lector, string etapa, int intento, Exception error, Dictionary<string, string> errores) {
+            string motivo = error.Message;
+            if (errores.TryGetValue("GET_DTC", out var error03))
+                motivo += $" Detalle de 03: {error03}";
 
-            return lista.Count > 0 ? string.Join(" || ", 
-                                                            lista.Where(x => !string.IsNullOrWhiteSpace(x))
-                                                                 .Select(x => x.Trim().ToUpperInvariant())
-                                                                 .Distinct()) : "";
+            string mensaje = $"Lectura SBD incompleta | Intento {intento} | Puerto {_port} | Etapa {etapa} | {motivo}";
+#if DEBUG
+            // ===== Diagnóstico de desarrollo. Release excluye las tramas del resumen. =====
+            if (lector != null)
+                mensaje += $" | RX 0101: {lector.Respuesta0101} | RX 03: {lector.Respuesta03}";
+            System.Diagnostics.Debug.WriteLine(mensaje);
+#endif
+            SivevLogger.Warning(mensaje, SivevOrigen.LectorOBD);
+            try {
+                if (_logger != null) {
+                    _logger.Error(mensaje);
+                    return;
+                }
+            } catch (Exception ex) {
+                SivevLogger.Warning($"No se pudo escribir la bitácora del lector: {ex.Message}");
+            }
+            Logs.RegistrarFalloObd(mensaje);
+        }
+
+        internal static void ValidarDiagnostico(InspeccionObd2Set lectura, MonitorStatus? estado, int confirmados) {
+            if (estado == null)
+                throw new InvalidDataException("0101: no se recibió un estado válido de la MIL y los monitores.");
+            if (confirmados < 0 || lectura.CodigoError is null or "DESCONOCIDO")
+                throw new InvalidDataException("Sin respuesta válida de códigos confirmados (03).");
+            if (estado.DtcCount != confirmados)
+                throw new InvalidDataException($"Conteo inconsistente: 0101 indica {estado.DtcCount} DTC y 03 devolvió {confirmados}. MIL={(estado.MIL ? 1 : 0)}.");
+
+            bool hayMonitores = estado.Monitors.Values.Any(m => m.available);
+#if DEBUG
+            // Solo la falta de soporte habilita el ensayo. MIL y DTC deben haber respondido y coincidir.
+            lectura.SimularHumosSinMonitores = !hayMonitores;
+#else
+            if (!hayMonitores)
+                throw new InvalidDataException($"0101: ningún monitor reportado como soportado. MIL={(estado.MIL ? 1 : 0)}, DTC={estado.DtcCount}, confirmados 03={confirmados}.");
+#endif
+
+            // Conservar el criterio de conteo de la aplicación: Pxxxx confirmados únicos.
+            lectura.Mil = estado.MIL ? (byte)1 : (byte)0;
+            lectura.Fallas = ContarPxxxxUnicos(lectura.CodigoError);
+            lectura.LeeMonitores = hayMonitores;
+            lectura.TramaPid0101 = $"PID_0101|MIL={lectura.Mil}|DTC={estado.DtcCount}|";
+        }
+
+        private static string LeerYUnirDtcs(string nombreLectura, Func<List<string>?> lector, Dictionary<string, string> errores, out int cantidad) {
+            var lista = TryQuery<List<string>?>(nombreLectura, lector, null, errores);
+            // El modo 0A es opcional en vehículos anteriores. No confundir ausencia con cero DTC.
+            if (lista == null) {
+                cantidad = -1;
+                return "DESCONOCIDO";
+            }
+
+            cantidad = lista.Count;
+            string codigos = string.Join(" || ", lista.Distinct(StringComparer.OrdinalIgnoreCase));
+            if (codigos.Length > 300)
+                throw new InvalidDataException($"Respuesta {nombreLectura} demasiado larga para el registro.");
+            return codigos;
         }
 
         private static T TryQuery<T>(string key, Func<T> func, T fallback, Dictionary<string, string> errores) {
@@ -846,7 +795,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                 i += 4;
             }
 
-            return (byte)set.Count;
+            return checked((byte)set.Count);
         }
 
         private static bool IsHex(char c) {

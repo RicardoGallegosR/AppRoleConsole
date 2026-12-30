@@ -642,7 +642,7 @@ namespace Apps_Visual.ObdAppGUI {
 
 
         #region Prueba OBD
-        private async Task<int?> PruebaOBDPanel() {
+        private async Task<(int? ResultadoObdId, bool SimularHumos)> PruebaOBDPanel() {
             MostrarFlujoVisual();
             Visual_Core.dvar29 = _versionTexto;
 
@@ -673,7 +673,11 @@ namespace Apps_Visual.ObdAppGUI {
                 }));
                 bool ok = await obd.EsperarResultadoAsync();
                 SivevLogger.Information($"OBDII: {ok} | ResultadoObdId: {obd.ResultadoObdId}", SivevOrigen.Visual);
-                return ok ? obd.ResultadoObdId : null;
+#if DEBUG
+                if (ok && obd.SimularHumos)
+                    return (null, true);
+#endif
+                return (ok ? obd.ResultadoObdId : null, false);
 
             } finally {
                 LimpiarContenidoFlujo();
@@ -687,20 +691,32 @@ namespace Apps_Visual.ObdAppGUI {
         #endregion
 
         #region Prueba Humos
-        private async Task<bool> PruebaHumosPanel(bool? tieneSbd = null) {
+        internal static bool RequiereHumosEnVisual(int? resultadoObdId, bool simulacionEmulador) {
+#if DEBUG
+            if (simulacionEmulador && resultadoObdId == null)
+                return true;
+#endif
+            return resultadoObdId == 3;
+        }
+
+        private async Task<bool> PruebaHumosPanel(bool simulacionEmulador) {
             MostrarFlujoVisual();
             Visual_Core.dvar29 = _versionTexto;
-            SivevLogger.Information("Iniciando prueba de humos.", SivevOrigen.Visual);
+            SivevLogger.Information("Iniciando prueba de humos en la estación visual.", SivevOrigen.Visual);
             ucPruebaDeHumos? humos = null;
 
             try {
-                humos = new ucPruebaDeHumos();
+                humos = new ucPruebaDeHumos {
+#if DEBUG
+                    SimulacionEmulador = simulacionEmulador
+#endif
+                };
                 _Humos = humos;
 
                 humos.visual = Visual_Core;
 
                 // Configuramos las instrucciones de la presentación.
-                humos.ConfigurarPresentacionHumos(tieneSbd);
+                humos.ConfigurarPresentacionHumos(true);
 
                 var tareaResultado = humos.EsperarResultadoAsync();
 
@@ -717,7 +733,6 @@ namespace Apps_Visual.ObdAppGUI {
                 if (humos != null && !humos.IsDisposed)
                     humos.Dispose();
                 _Humos = null;
-                pnlHome();
             }
         }
         #endregion
@@ -874,17 +889,14 @@ namespace Apps_Visual.ObdAppGUI {
 
             await Task.Delay(200);
 
-            int? resultadoObdId = await PruebaOBDPanel();
-            SivevLogger.Information($"Resultado OBD: {resultadoObdId} - Placa: {Visual_Core.dvar19}", SivevOrigen.LectorOBD);
+            var flujo = await PruebaOBDPanel();
+            SivevLogger.Information($"Resultado OBD: {flujo.ResultadoObdId} - Placa: {Visual_Core.dvar19}", SivevOrigen.LectorOBD);
+            // El 3 aprueba la etapa OBD. La revisión visual de humo queda pendiente en esta estación.
+            // El 7 pasa a emisiones y el 4 termina la prueba por rechazo de monitores.
+            if (RequiereHumosEnVisual(flujo.ResultadoObdId, flujo.SimularHumos))
+                await PruebaHumosPanel(flujo.SimularHumos);
 
-            if (resultadoObdId == 3) {
-                SivevLogger.Information("Redirigiendo a prueba de humos.", SivevOrigen.Visual);
-
-                await PruebaHumosPanel();
-                pnlHome();
-            } else {
-                pnlHome();
-            }
+            pnlHome();
         }
 
         private void pnlPanelCambios_Paint(object sender, PaintEventArgs e) {

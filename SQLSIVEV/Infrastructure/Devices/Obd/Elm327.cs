@@ -1,10 +1,11 @@
 ﻿using SQLSIVEV.Infrastructure.Utils;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO.Ports;
 using System.Linq;
-using System.Reflection.Emit;
+using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -75,9 +76,12 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
             return $"{Raw} | Score={ReadinessScore}";
         }
     }
-    public sealed class Elm327 : IDisposable {
+    public sealed partial class Elm327 : IDisposable {
         private readonly SerialPort _port;
         private readonly IObdLogger? _logger;
+        private bool? _can;
+        // Dígito de ATDPN sin el prefijo A. null = protocolo no confirmado.
+        private string? _protocoloObd;
         #region Configuracion del Logger 
         public interface IObdLogger {
             void Info(string mensaje);
@@ -248,19 +252,93 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         /*
          Cambio generado tras la observación del MH01
          */
-        public string ExecRaw(string cmd, int timeoutMs = 1500) {
+        public string ExecRaw(string cmd, int timeoutMs = 1500) => EjecutarComando(cmd, timeoutMs, !cmd.StartsWith("AT", StringComparison.OrdinalIgnoreCase) && !cmd.StartsWith("ST", StringComparison.OrdinalIgnoreCase));
+
+#if DEBUG
+        // Solo para el emulador. Conservar únicamente las dos respuestas de diagnóstico.
+        internal string Respuesta0101 { get; private set; } = "sin respuesta";
+        internal string Respuesta03 { get; private set; } = "sin respuesta";
+#endif
+        // SAE J1979 §6.2.4.2 e), §6.2.4.3 y Tabla 11: 7F xx 78 significa "respuesta en proceso",
+        // no un rechazo. 7F 01 21 se admite hasta cinco veces durante la inicialización.
+        private const int EsperaFinalMs = 30_000;
+        private const int MaxReintentosOcupada = 5;
+
+        private string EjecutarComando(string cmd, int timeoutMs, bool exigirFin) {
+            string respuesta = EnviarYLeer(cmd, timeoutMs, exigirFin);
+            if (!exigirFin || cmd.StartsWith("AT", StringComparison.OrdinalIgnoreCase))
+                return respuesta;
+
+            var espera = ClasificarEspera(respuesta, cmd);
+            for (int i = 0; espera == Espera.Ocupada && i < MaxReintentosOcupada; i++) {
+                Thread.Sleep(200);
+                respuesta = EnviarYLeer(cmd, timeoutMs, exigirFin);
+                espera = ClasificarEspera(respuesta, cmd);
+            }
+            if (espera != Espera.Pendiente)
+                return respuesta;
+
+            // SUPUESTO (falta comprobar con el lector real): al vencer su temporizador, el ELM327 muestra
+            // '>' y deja de escuchar. Se fija su espera máxima (FF x 4 ms, cerca de 1 s) y se repite la
+            // consulta hasta tener la respuesta final de cada ECU que pidió tiempo.
+            var reloj = Stopwatch.StartNew();
+            EnviarYLeer("ATAT0", 1500, false);
+            EnviarYLeer("ATSTFF", 1500, false);
+            try {
+                while (espera != Espera.Ninguna && reloj.ElapsedMilliseconds < EsperaFinalMs) {
+                    respuesta = EnviarYLeer(cmd, Math.Max(timeoutMs, 10_000), exigirFin);
+                    // Una ECU ocupada puede no contestar la repetición: seguir hasta agotar el plazo.
+                    espera = respuesta.Contains("NO DATA", StringComparison.OrdinalIgnoreCase)
+                        ? Espera.Pendiente : ClasificarEspera(respuesta, cmd);
+                }
+            } finally {
+                EnviarYLeer("ATST00", 1500, false);   // 00 restablece el valor predeterminado
+                EnviarYLeer("ATAT1", 1500, false);
+            }
+            return respuesta;
+        }
+
+        internal enum Espera { Ninguna, Ocupada, Pendiente }
+
+        internal static Espera ClasificarEspera(string respuesta, string comando) {
+            try {
+                var mensajes = LeerMensajes(respuesta, comando.ToUpperInvariant());
+                if (mensajes.Any(m => m.Nrc == 0x78)) return Espera.Pendiente;
+                if (mensajes.Any(m => m.Nrc == 0x21)) return Espera.Ocupada;
+            } catch (InvalidDataException) {
+                // El método que solicitó el dato informa el error de formato.
+            }
+            return Espera.Ninguna;
+        }
+
+        private string EnviarYLeer(string cmd, int timeoutMs, bool exigirFin) {
             SafeDrain();                 // limpia basura previa
             _logger?.RawTx(cmd);
             _port.Write(cmd + "\r");
             var resp = ReadUntilPrompt(timeoutMs);
+#if DEBUG
+            if (cmd == "0101" || cmd == "03") {
+                string trama = resp.Length > 256 ? resp.Substring(0, 256) + "…" : resp;
+                trama = trama.Replace("\r", " ").Replace("\n", " ").Trim();
+                if (cmd == "0101") Respuesta0101 = trama;
+                else Respuesta03 = trama;
+            }
+#endif
             _logger?.RawRx(resp);
+            if (exigirFin && !resp.Contains('>'))
+                throw new TimeoutException($"Respuesta incompleta para {cmd}.");
+            if (exigirFin && !string.IsNullOrWhiteSpace(resp[(resp.IndexOf('>') + 1)..]))
+                throw new InvalidDataException($"Fin de respuesta ambiguo para {cmd}.");
             var clean = Clean(resp);
             SafeDrain();                 // opcional: deja limpio para el siguiente
             return clean;
         }
 
-        public void Initialize(bool showHeaders = false) {
-
+        // Los encabezados identifican a la ECU de cada trama (SAE J1979 §6.2.1 y Tabla 17).
+        public void Initialize(bool showHeaders = true) {
+            _can = null;
+            _protocoloObd = null;
+            _uds = false;
             // 1) Wake / probe un poco más paciente
             if (!Probe(2500)) { _port.Write("\r\r"); ReadUntilPrompt(1000); }
 
@@ -283,14 +361,27 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
             ExecRaw("ATSP0", 4500);
 
             // 6) El ANCLA: enganchar protocolo (aquí estaba tu cuello)
-            var r0100 = ExecRaw("0100", 10_000);
+            bool responde0100;
+            try {
+                responde0100 = Contiene4100(ExecRaw("0100", 10_000));
 
-            // (opcional pero MUY recomendable) validar 41 00
-            // si no hay 4100, repetir 1 vez con settle
-            if (!r0100.Replace(" ", "").Contains("4100", StringComparison.OrdinalIgnoreCase)) {
-                Thread.Sleep(200);
-                r0100 = ExecRaw("0100", 10_000);
+                // (opcional pero MUY recomendable) validar 41 00
+                // si no hay 4100, repetir 1 vez con settle
+                if (!responde0100) {
+                    Thread.Sleep(200);
+                    responde0100 = Contiene4100(ExecRaw("0100", 10_000));
+                }
+            } catch (TimeoutException) {
+                // La búsqueda automática puede agotar el tiempo si el vehículo solo habla J1979-2.
+                CancelarComando();
+                if (!DetectarUds())
+                    throw;
+                responde0100 = true;
             }
+
+            // SAE J1979-2 Figura 4: 0100 sin respuesta positiva -> probar OBDonUDS.
+            if (!responde0100)
+                DetectarUds();
 
             SafeDrain();
         }
@@ -298,6 +389,14 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         public string WaitAndGetProtocolText(int maxTries = 4, int settleMs = 150) {
             string proto = "";
 
+            if (_uds) {
+                // Protocolo ya fijado por DetectarUds; estos vehículos no contestan 0100.
+                _can = true;
+                return ReadProtocolText();
+            }
+
+            _can = null;
+            _protocoloObd = null;
             for (int i = 0; i < maxTries; i++) {
                 var r0100 = ExecRaw("0100", 10_000); // negociación
                 Thread.Sleep(settleMs);
@@ -315,6 +414,15 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                 var dp  = ExecRaw("ATDP", 3000).Replace("\n", " ").Trim();
                 var dpn = ExecRaw("ATDPN", 3000).Trim();
                 proto = string.IsNullOrWhiteSpace(dpn) ? dp : $"{dp} ({dpn})";
+                string protocolo = dpn.TrimEnd('>', ' ', '\n', '\r').ToUpperInvariant();
+                if (protocolo.Length == 2 && protocolo[0] == 'A')
+                    protocolo = protocolo[1..];
+                _protocoloObd = protocolo;
+                _can = protocolo switch {
+                    "6" or "7" or "8" or "9" => true,
+                    "1" or "2" or "3" or "4" or "5" => false,
+                    _ => null
+                };
 
                 // A0 = no negociado / no determinado
                 if (!proto.Contains("(A0", StringComparison.OrdinalIgnoreCase))
@@ -324,245 +432,111 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
             //SivevLogger.Information($"Lectura PID 0100 valor {proto}");
             return proto;
         }
-        public short? ReadRpmShort() {
-            var resp = ExecRaw("010C", 5_000);
-            var compact = resp.Replace(" ", "").Replace("\r", "").Replace("\n", "");
-            int idx = compact.IndexOf("410C", StringComparison.OrdinalIgnoreCase);
+        public short? ReadRpmShort() => (short?)ReadRpmDecimal();
 
-            if (idx < 0 || compact.Length < idx + 8)
-                return null;
+        internal decimal? ReadRpmDecimal() => InterpretarRpm(EjecutarComando(ComandoPid("010C"), 5000, true), ComandoPid("010C"));
+
+        internal static decimal? InterpretarRpm(string respuesta, string comando = "010C") {
 
             try {
-                int a = Convert.ToInt32(compact.Substring(idx + 4, 2), 16);
-                int b = Convert.ToInt32(compact.Substring(idx + 6, 2), 16);
-
-                return (short)(((a << 8) | b) / 4);
-            } catch {
+                var datos = InterpretarPid(respuesta, comando, 2);
+                return datos == null ? null : (datos[0] * 256 + datos[1]) / 4m;
+            } catch (InvalidDataException) {
                 return null;
             }
         }
 
-
-        public int? ReadRpm() {
-            var resp = ExecRaw("010C", 5_000); // puede tardar más según protocolo
-            // Busca "41 0C A B" (con o sin espacios)
-            var compact = resp.Replace(" ", "").Replace("\n", "");
-            var idx = compact.IndexOf("410C", StringComparison.OrdinalIgnoreCase);
-            if (idx < 0 || compact.Length < idx + 8) return null;
-
-            try {
-                int A = Convert.ToInt32(compact.Substring(idx + 4, 2), 16);
-                int B = Convert.ToInt32(compact.Substring(idx + 6, 2), 16);
-                //SivevLogger.Information($"Lectura PID 010C valor A: {A}, B: {B}");
-                return ((A << 8) | B) / 4;
-            } catch { return null; }
-        }
+        public int? ReadRpm()
+            => (int?)ReadRpmDecimal();
 
         public uint? ReadOdometer01A6(int timeoutMs = 5000) {
-            var resp = ExecRaw("01A6", timeoutMs);
+            var datos = ReadPidABCD("01A6", timeoutMs);
+            if (datos == null) return null;
+            var (a, b, c, d) = datos.Value;
+            return ((uint)a << 24) | ((uint)b << 16) | ((uint)c << 8) | (uint)d;
+        }
 
-            // Limpieza mínima de basura típica de ELM
-            var compact = resp
-                                .Replace(" ", "")
-                                .Replace("\n", "")
-                                .Replace("\r", "")
-                                .Replace(">", "")
-                                .Replace("SEARCHING...", "", StringComparison.OrdinalIgnoreCase);
 
-            // Si no hay data
-            if (compact.IndexOf("NODATA", StringComparison.OrdinalIgnoreCase) >= 0)
-                return null;
 
-            // Buscamos "41A6" (respuesta de modo 01)
-            var idx = compact.IndexOf("41A6", StringComparison.OrdinalIgnoreCase);
+        public short? ReadSpeedKmh()
+            => (short?)ReadPidA("010D");
 
-            // Necesitamos 4 bytes después de 41A6 => 8 hex chars
-            // Total requerido desde idx: "41A6" (4 chars) + "AABBCCDD" (8 chars) = 12 chars
-            if (idx < 0 || compact.Length < idx + 12)
-                return null;
+        // SAE J1979 §§7.9 y 8.9. En CAN el primer byte cuenta registros completos.
+        // En ISO/KWP/J1850 cada respuesta lleva índice y cuatro bytes de información.
+        // Cada ECU numera sus propias respuestas desde 1, por lo que se arman por separado.
+        internal static List<byte[]> InterpretarInfo09(string respuesta, string cmd, int ancho)
+            => InterpretarInfo09PorEcu(respuesta, cmd, ancho).Select(r => r.Datos).ToList();
 
+        internal static List<(string Origen, byte[] Datos)> InterpretarInfo09PorEcu(string respuesta, string cmd, int ancho) {
+            var registros = new List<(string Origen, byte[] Datos)>();
+            // La ECU del motor va primero y el orden es estable: CAL ID y CVN salen en el mismo orden de ECU.
+            var grupos = ExigirPositivas(LeerMensajes(respuesta, cmd), cmd).GroupBy(m => m.Origen)
+                .OrderBy(g => EsEcuMotor(g.Key) ? 0 : 1).ThenBy(g => g.Key, StringComparer.Ordinal);
+            foreach (var grupo in grupos) {
+                var fragmentos = new List<byte>();
+                int fila = 1;
+                foreach (var (_, mensaje, _) in grupo) {
+                    if (!mensaje.StartsWith("49" + cmd[2..]) || mensaje.Length < 8)
+                        throw new InvalidDataException($"Respuesta de identificación inválida para {cmd}.");
+                    int cantidad = Convert.ToByte(mensaje.Substring(4, 2), 16);
+                    var datos = Convert.FromHexString(mensaje[6..]);
+                    // Con cuatro bytes puede ser un índice (fuera de CAN) o un único CVN de CAN.
+                    // Ambos casos dan el mismo registro cuando el índice es 1.
+                    if (datos.Length != 4 && cantidad != 0 && datos.Length == cantidad * ancho && fragmentos.Count == 0) {
+                        for (int i = 0; i < datos.Length; i += ancho)
+                            registros.Add((grupo.Key, datos[i..(i + ancho)]));
+                        continue;
+                    }
+                    // Sin encabezado, otra ECU puede volver a empezar en 1 al terminar la anterior.
+                    if (cantidad == 1 && fragmentos.Count == 0 && grupo.Key.Length == 0)
+                        fila = 1;
+                    if (datos.Length != 4 || cantidad != fila++)
+                        throw new InvalidDataException($"Longitud o secuencia incorrecta en {cmd}.");
+                    fragmentos.AddRange(datos);
+                    if (cmd == "0902" && cantidad == 1) {
+                        if (fragmentos.Take(3).Any(b => b != 0))
+                            throw new InvalidDataException("Relleno de VIN inválido.");
+                        fragmentos.RemoveRange(0, 3);
+                    }
+                    if (fragmentos.Count == ancho) {
+                        registros.Add((grupo.Key, fragmentos.ToArray()));
+                        fragmentos.Clear();
+                    }
+                }
+                if (fragmentos.Count != 0)
+                    throw new InvalidDataException($"Registro incompleto en {cmd}.");
+            }
+            return registros;
+        }
+
+        private List<byte[]> LeerInfo09(string cmd, int ancho, int timeoutMs) {
             try {
-                // Extrae A B C D (cada uno 1 byte en hex)
-                byte A = Convert.ToByte(compact.Substring(idx + 4, 2), 16);
-                byte B = Convert.ToByte(compact.Substring(idx + 6, 2), 16);
-                byte C = Convert.ToByte(compact.Substring(idx + 8, 2), 16);
-                byte D = Convert.ToByte(compact.Substring(idx + 10, 2), 16);
-
-                // Ensamble big-endian: A es el MSB
-                uint odoKm = ((uint)A << 24) | ((uint)B << 16) | ((uint)C << 8) | D;
-
-                //SivevLogger.Information($"PID 01A6 odómetro: {odoKm} km (bytes: {A:X2} {B:X2} {C:X2} {D:X2})");
-                return odoKm;
-            } catch (Exception ex) {
-                SivevLogger.Warning($"Error leyendo PID 01A6. Resp: {resp}.- {ex}");
-                return null;
+                return InterpretarInfo09(ExecRaw(cmd, timeoutMs), cmd, ancho);
+            } catch (Exception ex) when (ex is InvalidDataException or TimeoutException) {
+                _logger?.Error($"InfoType {cmd}: {ex.Message}");
+                return new List<byte[]>();
             }
         }
 
-
-
-        public short? ReadSpeedKmh() {
-            var resp = ExecRaw("010D", 3_000);
-            var compact = resp.Replace(" ", "").Replace("\n", "").Replace("\r", "");
-            var idx = compact.IndexOf("410D", StringComparison.OrdinalIgnoreCase);
-            if (idx < 0 || compact.Length < idx + 6) return null;
-            try {
-                int v = Convert.ToInt32(compact.Substring(idx + 4, 2), 16);
-                //SivevLogger.Information($"Lectura PID 010D valor V: {v} km/h");
-                return (short)v; // km/h
-            } catch { return null; }
-        }
-
-        #region Lectura de vin
-
-        // Lee VIN (modo 09 PID 02), concatenando frames 49 02 01/02/03
         public string? ReadVin() {
-            // Salida limpia para modo 09
-            ExecRaw("ATCAF1", 600);  // auto-format
-            ExecRaw("ATH0", 600);  // sin headers
-            ExecRaw("ATS0", 600);  // sin espacios
-            ExecRaw("ATAT1", 600);  // adaptive timing
-            ExecRaw("ATST96", 600);  // un poco más de espera (ISO/KWP)
-
-            var resp = ExecRaw("0902", 10000);
-
-            // Tokeniza en bytes hex de 2 dígitos
-            var hex = Regex.Matches(resp, "[0-9A-Fa-f]{2}")
-                        .Select(m => m.Value.ToUpperInvariant())
-                        .ToList();
-
-            // parts["01"], "02", "03", "04"... se crean on-demand
-            var parts = new Dictionary<string, List<byte>>();
-
-            for (int i = 0; i + 2 < hex.Count; i++) {
-                if (hex[i] == "49" && hex[i + 1] == "02" && Regex.IsMatch(hex[i + 2], "^0[0-9A-F]$")) {
-                    string part = hex[i + 2];   // "01","02","03","04",...
-                    if (!parts.TryGetValue(part, out var list)) {
-                        list = new List<byte>(8);
-                        parts[part] = list;
-                    }
-
-                    int j = i + 3;
-                    bool maybeSkipLength = (part == "01"); // algunas ECUs ponen longitud aquí
-
-                    while (j < hex.Count) {
-                        // ¿nuevo bloque 49 02 xx? Entonces termina esta parte
-                        if (j + 2 < hex.Count && hex[j] == "49" && hex[j + 1] == "02" &&
-                            Regex.IsMatch(hex[j + 2], "^0[0-9A-F]$"))
-                            break;
-
-                        if (byte.TryParse(hex[j], NumberStyles.HexNumber, null, out var b)) {
-                            // En parte 01, el primer byte puede ser la longitud total del VIN (0x11=17)
-                            if (maybeSkipLength) {
-                                maybeSkipLength = false;
-                                // Si parece un largo razonable (17..25), lo saltamos.
-                                if (b >= 0x11 && b <= 0x19) { j++; continue; }
-                                // Si no, lo tratamos como carácter normal y seguimos.
-                            }
-
-                            if (b != 0x00) list.Add(b); // ignora padding
-                        }
-                        j++;
-                    }
-                    i = j - 1; // avanza el cursor
-                }
-            }
-
-            // Ensambla partes en orden (01..0F) y corta a 17
-            var vinBytes = new List<byte>(24);
-            foreach (var p in parts.Keys.OrderBy(k => k)) { // "01","02","03","04",...            
-                foreach (var b in parts[p]) {
-                    if (b >= 0x20 && b <= 0x7E) { // ASCII visible
-                        vinBytes.Add(b);
-                        if (vinBytes.Count >= 17) break;
-                    }
-                }
-                if (vinBytes.Count >= 17) break;
-            }
-
-            var vin = new string(vinBytes.Select(b => (char)b).ToArray()).Trim().ToUpperInvariant();
-            if (vin.Length > 17) vin = vin[..17];
-
-            // Reintento suave si quedó corto (<17) en ISO/KWP
-            if (vin.Length < 17) {
-                ExecRaw("ATSTA0", 400);       // aún más paciencia
-                var resp2 = ExecRaw("0902", 12000);
-                if (!string.Equals(resp2, resp, StringComparison.Ordinal)) {
-                    // Opcional: podrías reejecutar el mismo parse con resp2 aquí.
-                    // Para mantenerlo simple, solo devuelve si quedó válido.
-                    // (Si quieres, duplico el parse con resp2 como hicimos arriba.)
-                }
-            }
-            //SivevLogger.Information($"PID 0902 Valor {vin}");
-            return string.IsNullOrWhiteSpace(vin) ? null : vin;
+            // Un módulo sin programar puede contestar con '?' (SAE J1979 §7.9.1): solo cuentan los VIN válidos.
+            // Dos VIN válidos distintos siguen siendo un conflicto y no se elige uno en silencio.
+            var vins = LeerInfo09("0902", 17, 10000)
+                .Select(bytes => Encoding.ASCII.GetString(bytes))
+                .Where(vin => Regex.IsMatch(vin, "^[A-HJ-NPR-Z0-9]{17}$")).Distinct().ToArray();
+            if (vins.Length > 1)
+                _logger?.Error("InfoType 0902: las ECU reportan VIN distintos.");
+            return vins.Length == 1 ? vins[0] : null;
         }
-        #endregion
 
-        #region Lectura de CVN
-        public List<string> ReadCvns() {
-            // Configuración similar a ReadVin (modo 09 “limpio”)
-            ExecRaw("ATCAF1", 600);  // auto-format
-            ExecRaw("ATH1", 600);  // con headers
-            ExecRaw("ATS0", 600);  // sin espacios
-            ExecRaw("ATAT1", 600);  // adaptive timing
-            ExecRaw("ATE0", 600);  // eco off
-            ExecRaw("ATST96", 600);  // un poco más de espera
-            //////////////////////////////////////////////////////////////////////////////////////////
-            var resp = ExecRaw("0906", 10_000); // Modo 09, PID 06 (CVN)
+        public List<string> ReadCvns() => LeerCvns(null, 10000);
 
-            if (string.IsNullOrWhiteSpace(resp))
-                return new List<string>();
-            if (resp.IndexOf("NO DATA", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                resp.IndexOf("STOPPED", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                resp.IndexOf("UNABLE", StringComparison.OrdinalIgnoreCase) >= 0)
-                return new List<string>();
-
-            // Tokeniza en bytes hex de 2 dígitos
-            var hex = Regex.Matches(resp,"(?i)[0-9a-f]{2}")
-                   .Cast<Match>()
-                   .Select(m => m.Value.ToUpperInvariant())
-                   .ToList();
-
-            var cvnList = new List<string>();
-
-            for (int i = 0; i + 3 < hex.Count; i++) {
-                // Buscamos bloques tipo: 49 06 01 / 02 / 03...
-                if (hex[i] == "49" && hex[i + 1] == "06" &&
-                    Regex.IsMatch(hex[i + 2], "^[0-9A-F]{2}$")) // "01","02","03"...
-                {
-                    int j = i + 3; // aquí empiezan los bytes de CVN
-                    var bytesCvn = new List<string>();
-
-                    // Leemos hasta toparnos con otro "49 06 xx" o fin de datos
-                    while (j < hex.Count &&
-                          !(j + 2 < hex.Count &&
-                            hex[j] == "49" && hex[j + 1] == "06" &&
-                            Regex.IsMatch(hex[j + 2], "^[0-9A-F]{2}$"))) {
-                        bytesCvn.Add(hex[j]);
-                        j++;
-                    }
-
-
-                    // CVN típico: 4 bytes (8 hex). Toma solo los primeros 4 bytes.
-                    //if (bytesCvn.Count > 0) {
-                    if (bytesCvn.Count >= 4) {
-                        // CVN como string hex continuo, ej: "1791BC82"
-                        //var cvn = string.Concat(bytesCvn);
-                        var cvn = string.Concat(bytesCvn.Take(4)); // ej: "1791BC82"
-                        cvnList.Add(cvn);
-                    }
-
-                    i = j - 1; // avanzamos el cursor principal
-                }
-            }
-
-            // Limpieza básica: quitar vacíos y duplicados
-            return cvnList
-                .Where(s => !string.IsNullOrWhiteSpace(s))
-                .Distinct()
-                .ToList();
+        private List<string> LeerCvns(int? esperados, int timeout) {
+            var valores = LeerInfo09("0906", 4, timeout);
+            if (esperados > 0 && valores.Count != esperados)
+                throw new InvalidDataException($"0906: se esperaban {esperados} CVN y llegaron {valores.Count}.");
+            return valores.Select(v => Convert.ToHexString(v)).ToList();
         }
-        #endregion 
 
 
         public double? ReadVoltage() {
@@ -574,71 +548,93 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
             return null;
         }
         public decimal? ReadVoltageDecimal() {
-            var resp = ExecRaw("ATRV", 2000).Replace(" ", "").Replace("\n", "").Replace("\r", "");
-            var m = Regex.Match(resp, @"(\d+(?:\.\d+)?)V", RegexOptions.IgnoreCase);
+            var resp = EjecutarComando("ATRV", 2000, true).Replace(" ", "").Replace("\n", "").Replace("\r", "");
+            var m = Regex.Match(resp, @"^(?:ATRV)?(\d+(?:\.\d+)?)V>?$", RegexOptions.IgnoreCase);
             if (!m.Success) return null;
             if (double.TryParse(m.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out var v))
                 return (decimal)v;
             return null;
         }
 
-        // -- Helper genérico para PIDs 01xx que devuelven A y B (2 bytes) --
-        private (int A, int B)? ReadPidAB(string cmd, int timeoutMs = 3000) {
-            var resp = ExecRaw(cmd, timeoutMs);
-            var compact = resp.Replace(" ", "").Replace("\n", "").Replace("\r", "");
-            // cmd "0131" -> buscamos "41 31"
-            var pid = "41" + cmd.Substring(2);
-            var idx = compact.IndexOf(pid, StringComparison.OrdinalIgnoreCase);
-            if (idx < 0 || compact.Length < idx + 8) return null;
-            try {
-                int A = Convert.ToInt32(compact.Substring(idx + 4, 2), 16);
-                int B = Convert.ToInt32(compact.Substring(idx + 6, 2), 16);
-                return (A, B);
-            } catch { return null; }
+        // PIDs escalares: se usa la ECU del motor. Si no respondió, se acepta un valor único o repetido;
+        // dos valores diferentes sin ECU del motor identificada son ambiguos.
+        // En las máscaras, un bit encendido en cualquier ECU permite consultar ese PID.
+        internal static byte[]? InterpretarPid(string respuesta, string comando, int longitud) {
+            if (!Regex.IsMatch(comando, @"^(01|09|22[fF]4)[0-9a-fA-F]{2}$") || longitud <= 0)
+                throw new ArgumentException("Se requiere un PID de modo 01 o 09 y su longitud.");
+            comando = comando.ToUpperInvariant();
+            string prefijo = (comando[..2] switch { "09" => "49", "22" => "62", _ => "41" }) + comando[2..];
+            bool mascara = Convert.ToInt32(comando[^2..], 16) % 32 == 0 && longitud == 4;
+            var mensajes = LeerMensajes(respuesta, comando);
+            var elegidos = mensajes.Where(m => m.Nrc == null).ToList();
+            if (elegidos.Count == 0)
+                ExigirPositivas(mensajes, comando);
+            if (!mascara) {
+                string? motor = elegidos.Select(m => m.Origen).Where(EsEcuMotor)
+                    .OrderBy(o => o, StringComparer.Ordinal).FirstOrDefault();
+                if (motor != null)
+                    elegidos = elegidos.Where(m => m.Origen == motor).ToList();
+            }
+            byte[]? datos = null;
+            foreach (var elegido in elegidos) {
+                string mensaje = elegido.Datos;
+                // §7.9.2.2, Tabla 91: fuera de CAN, la máscara del servicio 09 lleva MessageCount.
+                if (mascara && prefijo.StartsWith("49") && mensaje.Length == 14 && mensaje.StartsWith(prefijo + "01"))
+                    mensaje = prefijo + mensaje[6..];
+                if (!mensaje.StartsWith(prefijo) || mensaje.Length != prefijo.Length + longitud * 2)
+                    throw new InvalidDataException($"Respuesta o longitud incorrecta para {comando}.");
+                byte[] bytes = Convert.FromHexString(mensaje[prefijo.Length..]);
+                if (datos == null) {
+                    datos = bytes;
+                } else if (mascara) {
+                    for (int i = 0; i < datos.Length; i++)
+                        datos[i] |= bytes[i];
+                } else if (!datos.SequenceEqual(bytes)) {
+                    throw new InvalidDataException($"Las ECU discrepan en {comando}.");
+                }
+            }
+            return datos;
         }
-        private (int A, int B)? ReadPidABMod09(string cmd, int timeoutMs = 3000) {
-            var resp = ExecRaw(cmd, timeoutMs);
-            var compact = resp.Replace(" ", "").Replace("\n", "").Replace("\r", "");
-            var pid = "49" + cmd.Substring(2);
-            var idx = compact.IndexOf(pid, StringComparison.OrdinalIgnoreCase);
-            if (idx < 0 || compact.Length < idx + 8) return null;
-            try {
-                int A = Convert.ToInt32(compact.Substring(idx + 4, 2), 16);
-                int B = Convert.ToInt32(compact.Substring(idx + 6, 2), 16);
-                return (A, B);
-            } catch { return null; }
+
+        // Los InfoType impares informan cuántos mensajes enviará cada ECU (§7.9.3.3): el total es la suma.
+        internal static int? SumarConteo09(string respuesta, string comando) {
+            var mensajes = ExigirPositivas(LeerMensajes(respuesta, comando), comando);
+            if (mensajes.Count == 0)
+                return null;
+            if (mensajes.Any(m => !m.Datos.StartsWith("49" + comando[2..]) || m.Datos.Length != 6))
+                throw new InvalidDataException($"Respuesta o longitud incorrecta para {comando}.");
+            return mensajes.Sum(m => Convert.ToInt32(m.Datos.Substring(4, 2), 16));
         }
-        private int? ReadPidA(string cmd, int timeoutMs = 3000) {
-            var resp = ExecRaw(cmd, timeoutMs);
-            var compact = resp.Replace(" ", "").Replace("\n", "").Replace("\r", "").Replace(">", "");
-            if (compact.IndexOf("NODATA", StringComparison.OrdinalIgnoreCase) >= 0) return null;
 
-            var pid = "41" + cmd.Substring(2);
-            var idx = compact.IndexOf(pid, StringComparison.OrdinalIgnoreCase);
-            if (idx < 0 || compact.Length < idx + 6) return null; // "41PPAA" => 6 chars desde idx
-
+        private int? LeerConteo09(string cmd, int timeoutMs) {
             try {
-                return Convert.ToInt32(compact.Substring(idx + 4, 2), 16);
-            } catch (Exception e){
-                SivevLogger.Warning($"Error leyendo PID {cmd}. Resp: {resp}.- {e}");
-                return null; 
+                return SumarConteo09(ExecRaw(cmd, timeoutMs), cmd);
+            } catch (Exception ex) when (ex is InvalidDataException or TimeoutException) {
+                _logger?.Error($"InfoType {cmd}: {ex.Message}");
+                return null;
             }
         }
-        private int? ReadPidAMod09(string cmd, int timeoutMs = 3000) {
-            var resp = ExecRaw(cmd, timeoutMs);
-            var compact = resp.Replace(" ", "").Replace("\n", "").Replace("\r", "").Replace(">", "");
-            if (compact.IndexOf("NODATA", StringComparison.OrdinalIgnoreCase) >= 0) return null;
 
-            var pid = "49" + cmd.Substring(2);
-            var idx = compact.IndexOf(pid, StringComparison.OrdinalIgnoreCase);
-            if (idx < 0 || compact.Length < idx + 6) return null; // "41PPAA" => 6 chars desde idx
-
+        private byte[]? ConsultarPid(string cmd, int timeoutMs, int longitud) {
+            cmd = ComandoPid(cmd);
             try {
-                return Convert.ToInt32(compact.Substring(idx + 4, 2), 16);
-            } catch { return null; }
+                return InterpretarPid(ExecRaw(cmd, timeoutMs), cmd, longitud);
+            } catch (InvalidDataException ex) {
+                _logger?.Error($"PID {cmd}: {ex.Message}");
+                return null;
+            } catch (TimeoutException ex) {
+                _logger?.Error($"PID {cmd}: {ex.Message}");
+                return null;
+            }
         }
 
-        // Protocolo en texto (y código corto entre paréntesis si hay)
+        private (int A, int B)? ReadPidAB(string cmd, int timeoutMs = 3000) {
+            var datos = ConsultarPid(cmd, timeoutMs, 2);
+            return datos == null ? null : (datos[0], datos[1]);
+        }
+
+        private int? ReadPidA(string cmd, int timeoutMs = 3000)
+            => ConsultarPid(cmd, timeoutMs, 1)?[0];
         public string ReadProtocolText() {
             var dp = ExecRaw("ATDP", 1500).Replace("\n", " ").Trim();
             var dpn = ExecRaw("ATDPN", 1500).Trim();
@@ -684,10 +680,9 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
 
         //LoadCalc.- Carga calculada del motor Load(%) = A*100/255
         public double? LoadCalc() {
-            var ab = ReadPidAB("0104", 3000);
-            if (!ab.HasValue)
-                return null;
-            int A = ab.Value.A;
+            var valor = ReadPidA("0104", 3000);
+            if (!valor.HasValue) return null;
+            int A = valor.Value;
             double load = (A * 100.0) / 255.0;
             //SivevLogger.Information($"PID 0104 Carga calculada del motor: {load} %");
             return load;
@@ -702,33 +697,15 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         
 
         public byte? LeerNormativaObdVehiculo() {
-            return ReadPidByteA("011C", 9000);
+            if (_uds)
+                return (byte?)ReadPidA("011C", 9000);
+            string respuesta = ExecRaw("011C", 9000);
+            if (Regex.IsMatch(respuesta, @"^\s*(?:011C\s*)?NO\s*DATA\s*>?\s*$", RegexOptions.IgnoreCase))
+                return null;
+            return InterpretarPid(respuesta, "011C", 1)?[0];
         }
-        private byte? ReadPidByteA(string cmd, int timeoutMs = 3000) {
-            string resp = ExecRaw(cmd, timeoutMs);
-            string compact = resp.Replace(" ", "").Replace("\n", "").Replace("\r", "").Replace(">", "");
-
-            if (compact.Contains("NODATA", StringComparison.OrdinalIgnoreCase)) {
-                return null;
-            }
-
-            string respuestaPositiva = "41" + cmd.Substring(2);
-            int idx = compact.IndexOf(respuestaPositiva, StringComparison.OrdinalIgnoreCase);
-
-            if (idx < 0 || compact.Length < idx + 6) {
-                if (compact.Contains( "7F0112", StringComparison.OrdinalIgnoreCase)) {
-                    SivevLogger.Warning(    $"El PID {cmd} fue rechazado con NRC 12. Respuesta: {resp}");
-                }
-                return null;
-            }
-
-            try {
-                return Convert.ToByte(compact.Substring(idx + 4, 2), 16);
-            } catch (Exception e) {
-                SivevLogger.Warning($"Error leyendo PID {cmd}. Resp: {resp}. {e}");
-                return null;
-            }
-        }
+        private byte? ReadPidByteA(string cmd, int timeoutMs = 3000)
+            => (byte?)ReadPidA(cmd, timeoutMs);
         /*
          Actualizacion 25/05/2026
         Al analizar las tramas se observo que estos PIDs (0105, 0106, 0107)
@@ -864,11 +841,10 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         // PID 0111 - Throttle Position (TPS) en %
         // public double? Tps { get; init; }
         public decimal? PosicionAcelerador() {
-            var ab = ReadPidAB("0111", 5000);
-            if (!ab.HasValue)
-                return null;
+            var valor = ReadPidA("0111", 5000);
+            if (!valor.HasValue) return null;
+            int A = valor.Value;
 
-            int A = ab.Value.A;   // A es int
 
             decimal tps = (A * 100.0m) / 255.0m;
 
@@ -882,11 +858,10 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         // PID 010E - Timing Advance (avance de encendido) en grados BTDC
         // public double? TimingAdvance { get; init; } Timing(° BTDC)=2/A​−64
         public double? AvanceEncendido() {
-            var ab = ReadPidAB("010E", 3000);
-            if (!ab.HasValue)
-                return null;
+            var valor = ReadPidA("010E", 3000);
+            if (!valor.HasValue) return null;
+            int A = valor.Value;
 
-            int A = ab.Value.A;  // A es int
 
             // Fórmula: (A / 2) - 64
             double timing = (A / 2.0) - 64.0;
@@ -925,11 +900,10 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         // PID 012F - Nivel de combustible (%)
         // public double? FuelLevel { get; init; }
         public double? NivelCombustible() {
-            var ab = ReadPidAB("012F", 3000);
-            if (!ab.HasValue)
-                return null;
+            var valor = ReadPidA("012F", 3000);
+            if (!valor.HasValue) return null;
+            int A = valor.Value;
 
-            int A = ab.Value.A;
 
             // Nivel en porcentaje (0–100%)
             double nivel = (A * 100.0) / 255.0;
@@ -956,11 +930,10 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         //public string? FuelType { get; init; }
 
         public string? TipoCombustible() {
-            var ab = ReadPidAB("0151", 4000);
-            if (!ab.HasValue)
-                return null;
+            var valor = ReadPidA("0151", 4000);
+            if (!valor.HasValue) return null;
+            int A = valor.Value;
 
-            int A = ab.Value.A;
 
             return A switch {
                 1 => "Gasolina",
@@ -994,77 +967,39 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         // public int? intFuelType { get; init; }
 
         public byte? byteTipoCombustible0151() {
-            var ab = ReadPidAB("0151", 3000);
-            if (!ab.HasValue)
-                return null;
+            var valor = ReadPidA("0151", 3000);
+            if (!valor.HasValue) return null;
+            int A = valor.Value;
 
-            int A = ab.Value.A;
 
             return (byte)A;
         }
         // public int? intTipoCombustible0907 { get; init; }
-        public byte? intTipoCombustible0907() {
-            var ab = ReadPidABMod09("0907", 9000);
-            if (!ab.HasValue)
-                return null;
-
-            int A = ab.Value.A;
-
-            return (byte)A;
-        }
+        public byte? intTipoCombustible0907()
+            => ConsultarPid("0907", 9000, 1)?[0];
 
 
 
         public string? EcuAddress() {
-            var resp = ExecRaw("090A", 3000);
-            if (string.IsNullOrWhiteSpace(resp))
-                return null;
-
-            // Compactar respuesta
-            var compact = resp.Replace(" ", "").Replace("\n", "").Replace("\r", "").ToUpperInvariant();
-
-            // Buscar "490A"
-            int idx = compact.IndexOf("490A", StringComparison.OrdinalIgnoreCase);
-            if (idx < 0)
-                return null;
-
-            // Debe existir al menos: 49 0A 01 XX
-            if (compact.Length < idx + 8)
-                return null;
-
-            // Byte después del frame index
-            string hex = compact.Substring(idx + 6, 2);
-
-            return hex;
+            return InterpretarEcuAddress(ExecRaw("090A", 3000));
         }
 
-
-        public int? CalibIdMessageCount() {
-            var resp = ExecRaw("0903", 3000);
-            if (string.IsNullOrWhiteSpace(resp))
-                return null;
-
-            var compact = resp.Replace(" ", "")
-                      .Replace("\n", "")
-                      .Replace("\r", "")
-                      .Replace(">", "")
-                      .ToUpperInvariant();
-
-            if (compact.Contains("NODATA", StringComparison.OrdinalIgnoreCase))
-                return null;
-
-            int idx = compact.IndexOf("4903", StringComparison.OrdinalIgnoreCase);
-            if (idx < 0 || compact.Length < idx + 6) // 49 03 AA
-                return null;
-
+        // Conserva el valor que ya se guardaba: el primer byte posterior al contador, ahora de la ECU del motor.
+        // NOTA: según SAE J1979 (§7.9.4 y §8.9.4) el InfoType 0A es el NOMBRE de la ECU, no su dirección.
+        internal static string? InterpretarEcuAddress(string respuesta) {
             try {
-                string hex = compact.Substring(idx + 4, 2);
-                return Convert.ToInt32(hex, 16);
-            } catch {
+                return LeerMensajes(respuesta, "090A")
+                    .Where(m => m.Nrc == null && m.Datos.StartsWith("490A") && m.Datos.Length >= 8)
+                    .OrderBy(m => EsEcuMotor(m.Origen) ? 0 : 1).ThenBy(m => m.Origen, StringComparer.Ordinal)
+                    .Select(m => m.Datos.Substring(6, 2)).FirstOrDefault();
+            } catch (InvalidDataException) {
                 return null;
             }
         }
 
+
+        public int? CalibIdMessageCount()
+            => LeerConteo09("0903", 3000);
 
 
         public int? EcuAddressInt() {
@@ -1100,52 +1035,27 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
          */
 
 
-        // PID 017F - Tiempo que el motor ha estado en marcha
+        // 017F: máscara de temporizadores y tres contadores de 32 bits.
         public int? TiempoMotorEnMarchaSeg() {
-            var ab = ReadPidAB("017F", 3000);
-            if (!ab.HasValue) return null;
-
-            int A = ab.Value.A;
-            int B = ab.Value.B;
-            return (A << 8) | B; // 256*A + B
+            var datos = ConsultarPid("017F", 5000, 13);
+            if (datos == null || (datos[0] & 1) == 0) return null;
+            uint segundos = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(datos.AsSpan(1));
+            return segundos <= int.MaxValue ? (int)segundos : null;
         }
         // PID 015F - Requisitos de emisiones del vehículo
         // public byte? EmissionCode { get; init; }   // valor A crudo
         public byte? RequisitosEmisionesVehiculo() {
-            var ab = ReadPidAB("015F", 3000);
-            if (!ab.HasValue)
-                return null;
+            var valor = ReadPidA("015F", 3000);
+            if (!valor.HasValue) return null;
+            int A = valor.Value;
 
-            int A = ab.Value.A;
 
             return (byte)A;
         }
 
         public (int A, int B, int C, int D)? ReadPidABCD(string cmd, int timeoutMs = 3000) {
-            var resp = ExecRaw(cmd, timeoutMs);
-            if (string.IsNullOrWhiteSpace(resp))
-                return null;
-
-            // La respuesta positiva suma 0x40 al servicio y conserva el PID.
-            int servicio = Convert.ToInt32(cmd.Substring(0, 2), 16);
-            string encabezado = (servicio + 0x40).ToString("X2") + cmd.Substring(2);
-            foreach (string linea in ResponseLines(resp, cmd)) {
-                string compacta = linea.Replace(" ", "").Replace("\t", "");
-                int indice = compacta.IndexOf(encabezado, StringComparison.OrdinalIgnoreCase);
-                if (indice < 0)
-                    continue;
-
-                int inicio = indice + encabezado.Length;
-                if (compacta.Length < inicio + 8)
-                    continue;
-
-                if (uint.TryParse(compacta.AsSpan(inicio, 8), NumberStyles.AllowHexSpecifier,
-                    CultureInfo.InvariantCulture, out uint datos)) {
-                    return ((int)(datos >> 24), (int)(datos >> 16) & 0xFF,
-                        (int)(datos >> 8) & 0xFF, (int)datos & 0xFF);
-                }
-            }
-            return null;
+            var datos = ConsultarPid(cmd, timeoutMs, 4);
+            return datos == null ? null : (datos[0], datos[1], datos[2], datos[3]);
         }
 
 
@@ -1199,183 +1109,236 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
 
         // Calibration ID(s) (modo 09 PID 04) — puede devolver 1..N IDs
         public string[] ReadCalibrationIds() {
-            // Preparación “limpia” para modo 09
-            ExecRaw("ATCAF1", 600);   // formato auto
-            ExecRaw("ATH0", 600);   // sin headers
-            ExecRaw("ATS0", 600);   // sin espacios
-            ExecRaw("ATAT1", 600);
-            ExecRaw("ATST64", 600);
-
-            var resp = ExecRaw("0904", 8000);
-
-            var hex = Regex.Matches(resp, "[0-9A-Fa-f]{2}")
-                        .Select(m => m.Value.ToUpperInvariant())
-                        .ToList();
-
-            var ids = new List<string>();
-            var current = new List<byte>();
-
-            void PushCurrent() {
-                if (current.Count == 0) return;
-                var s = new string(current.Where(b => b >= 0x20 && b <= 0x7E).Select(b => (char)b).ToArray()).Trim();
-                if (!string.IsNullOrEmpty(s)) ids.Add(s);
-                current.Clear();
-            }
-
-            // Lee todas las partes 49 04 01..nn
-            for (int i = 0; i + 2 < hex.Count; i++) {
-                if (hex[i] == "49" && hex[i + 1] == "04" && Regex.IsMatch(hex[i + 2], "^0[0-9A-F]$")) {
-                    int j = i + 3;
-                    while (j < hex.Count && !(j + 2 < hex.Count && hex[j] == "49" && hex[j + 1] == "04" && Regex.IsMatch(hex[j + 2], "^0[0-9A-F]$"))) {
-                        if (byte.TryParse(hex[j], NumberStyles.HexNumber, null, out var b)) {
-                            if (b == 0x00) PushCurrent();   // separador entre múltiples CALID
-                            else current.Add(b);
-                        }
-                        j++;
-                    }
-                    // al cerrar esta parte, seguimos; la función empuja al final
-                    i = j - 1;
-                }
-            }
-            PushCurrent();
-            return ids.Distinct().ToArray();
+            return LeerInfo09("0904", 16, 8000)
+                .Select(id => Encoding.ASCII.GetString(id).TrimEnd('\0', ' '))
+                .Where(id => id.Length != 0 && id.All(c => c >= ' ' && c <= '~'))
+                .Distinct().ToArray();
         }
 
 
-        // MODIFICACION 17/04/2026: Nuevo método robusto para leer DTCs en modo 03/07,
-        // compatible con CAN 11/29 e ISO/KWP.
-        // Conforme al analisis de logs reales, muchas ECUs envían los DTCs con formatos variados,
-        // a veces incluyendo bytes de longitud o padding.
-        // Este método maneja esas variaciones de forma segura, extrayendo solo los bytes relevantes
-        // y decodificando correctamente los DTCs, eliminando duplicados y evitando falsos positivos
-        // por datos basura.
-        /*
-        private static List<string> ProcesarRawDtc(string raw, string modo) {
-            if (string.IsNullOrWhiteSpace(raw))
-                return new List<string>();
+        // ELM327 con CAF1: cada respuesta es independiente. Nunca completar una trama
+        // con bytes de la línea siguiente sin longitud y secuencia verificables.
+        private sealed class Ensamble {
+            private readonly int _longitud;
+            private readonly StringBuilder _datos = new();
+            private int _siguiente;
 
-            string respuestaPositiva = modo switch {
-                "03" => "43",
-                "07" => "47",
-                "0A" => "4A",
-                _ => ""
-            };
-            string respuestaNegativa = $"7F{modo}";
-            var lineas = raw
-                            .Replace("\r", "\n")
-                            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                            .Select(x => x.Trim().Replace(" ", "").ToUpper())
-                            .Where(x => x != ">" && x != "NODATA" && x != "SEARCHING...")
-                            .Distinct()
-                            .ToList();
+            public Ensamble(int longitud, int fila) {
+                if (longitud <= 0 || longitud > 4095)
+                    throw new InvalidDataException("Longitud de respuesta OBD inválida.");
+                _longitud = longitud * 2;
+                _siguiente = fila;
+            }
 
-            // Si solo hubo negación al modo consultado
-            if (lineas.Any(x => x.StartsWith(respuestaNegativa)))
-                return new List<string>();
-            var dtcs = new HashSet<string>();
-            foreach (var linea in lineas) {
-                if (!linea.StartsWith(respuestaPositiva))
+            public string? Agregar(int fila, string datos) {
+                if (fila != _siguiente || datos.Length == 0 || datos.Length % 2 != 0 || !datos.All(IsHex))
+                    throw new InvalidDataException("Secuencia OBD inválida o incompleta.");
+                _siguiente = (_siguiente + 1) & 15;
+                int faltan = _longitud - _datos.Length;
+                // La longitud declarada manda. El relleno final puede ser 00, 55, AA, CC o FF.
+                _datos.Append(datos, 0, Math.Min(faltan, datos.Length));
+                return _datos.Length == _longitud ? _datos.ToString() : null;
+            }
+        }
+
+        // Origen: identificador CAN (7E8, 18DAF110) o dirección física de la ECU fuera de CAN (10).
+        // Vacío si el lector respondió sin encabezados. Nrc: código de una respuesta negativa.
+        internal readonly record struct MensajeEcu(string Origen, string Datos, int? Nrc);
+
+        // SUPUESTO (faltan ISO 15765-4 y SAE J2178 en la carpeta): el motor responde como 7E8 en CAN
+        // de 11 bits y con dirección física 10 a 17 en CAN de 29 bits, ISO 9141-2, KWP y J1850.
+        internal static bool EsEcuMotor(string origen) {
+            if (origen == "7E8")
+                return true;
+            string direccion = origen.Length == 8 && origen.StartsWith("18DAF1") ? origen[6..] : origen;
+            return direccion.Length == 2 && direccion[0] == '1' && direccion[1] is >= '0' and <= '7';
+        }
+
+        private static List<MensajeEcu> ExigirPositivas(List<MensajeEcu> mensajes, string comando) {
+            foreach (var m in mensajes) {
+                if (m.Nrc == 0x78)
+                    throw new InvalidDataException($"La ECU {m.Origen} no entregó la respuesta final de {comando}.");
+                if (m.Nrc != null)
+                    throw new InvalidDataException($"Respuesta negativa de {comando}: {m.Datos}.");
+            }
+            return mensajes;
+        }
+
+        internal static List<MensajeEcu> LeerMensajes(string raw, string comando) {
+            int fin = raw.IndexOf('>');
+            if (fin >= 0) {
+                if (!string.IsNullOrWhiteSpace(raw.Substring(fin + 1)))
+                    throw new InvalidDataException("Más de una consulta en el búfer del lector.");
+                raw = raw.Substring(0, fin);
+            }
+            var mensajes = new List<MensajeEcu>();
+            var pendientes = new Dictionary<string, Ensamble>();
+            Ensamble? numerada = null;
+            foreach (var linea in ResponseLines(raw, comando)) {
+                string valor = Regex.Replace(linea, @"\s+", "").ToUpperInvariant();
+                valor = Regex.Replace(valor, @"^(?:SEARCHING\.*|BUSINIT:?\.*OK)", "");
+                if (valor.Length == 0)
                     continue;
-                // Quitar encabezado positivo: 43, 47 o 4A
-                
-        
-        
-                var datos = linea.Substring(2);
 
-                // 4300, 4700, 4A00 = sin DTC
-                if (datos == "00" || datos.All(c => c == '0'))
-                    continue;
-                for (int i = 0; i + 4 <= datos.Length; i += 4) {
-                    var bloque = datos.Substring(i, 4);
-                    if (bloque == "0000")
+                string origen = "";
+                if (numerada != null) {
+                    if (valor.Length < 4 || valor[1] != ':' || !IsHex(valor[0]) || valor.Length > 16)
+                        throw new InvalidDataException("Fila ELM incompleta.");
+                    var mensaje = numerada.Agregar(Convert.ToInt32(valor[..1], 16), valor[2..]);
+                    if (mensaje == null)
                         continue;
-                    var dtc = DecodificarDtc(bloque);
-                    if (!string.IsNullOrWhiteSpace(dtc))
-                        dtcs.Add(dtc);
-                }
-            }
-            return dtcs.OrderBy(x => x).ToList();
-        }
-
-        */
-        /*
-         Actualización 17/04/2026: Nuevo método robusto para leer DTCs en modo 03/07
-         */
-        private static List<string> ProcesarRawDtc(string raw, string modo) {
-            if (string.IsNullOrWhiteSpace(raw))
-                return new List<string>();
-
-            modo = modo.Trim().ToUpper();
-
-            string respuestaPositiva = modo switch {
-                "03" => "43",
-                "07" => "47",
-                "0A" => "4A",
-                _ => ""
-            };
-
-            string respuestaNegativa = $"7F{modo}";
-            var lineas = raw.Replace("\r", "\n")
-                            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                            .Select(x => x.Trim().Replace(" ", "").ToUpper())
-                            .Where(x => x != ">" && x != "NODATA" && x != "SEARCHING..." && x != modo)
-                            .Distinct()
-                            .ToList();
-
-            if (lineas.Any(x => x.StartsWith(respuestaNegativa)))
-                return new List<string>();
-
-            var dtcs = new HashSet<string>();
-
-            foreach (var linea in lineas) {
-                if (!linea.StartsWith(respuestaPositiva))
+                    numerada = null;
+                    valor = mensaje;
+                } else if (valor.Length == 3 && valor.All(IsHex)) {
+                    numerada = new Ensamble(Convert.ToInt32(valor, 16), 0);
                     continue;
-
-                // Quitar respuesta positiva: 43, 47 o 4A
-                var datos = linea.Substring(2);
-
-                if (string.IsNullOrWhiteSpace(datos))
-                    continue;
-
-                // 4300, 4700, 4A00 = sin DTC
-                if (datos == "00" || datos.All(c => c == '0'))
-                    continue;
-
-                /*
-                    Algunos módulos/adaptadores pueden responder:
-                    43 + cantidad + DTCs
-
-                    Ejemplo:
-                    43 02 06 50 06 60
-                       ^^
-                       cantidad = 2
-
-                    Solo se toma como contador si el resto cuadra exactamente:
-                    cantidad * 4 caracteres hexadecimales.
-                */
-                if (datos.Length >= 2) {
-                    int posibleCantidad = Convert.ToInt32(datos.Substring(0, 2), 16);
-                    int longitudRestante = datos.Length - 2;
-
-                    if (posibleCantidad > 0 && longitudRestante == posibleCantidad * 4) {
-                        datos = datos.Substring(2);
+                } else {
+                    if (valor == "NODATA")
+                        throw new InvalidDataException($"El lector respondió NO DATA a {comando}.");
+                    if (!valor.All(IsHex))
+                        throw new InvalidDataException($"Respuesta inválida de {comando}.");
+                    // Con ATH1, separar por identificador de respuesta CAN de 11 o 29 bits.
+                    int cabecera = valor.StartsWith("18DAF1") ? 8
+                        : valor.StartsWith("7E") && valor.Length >= 3 && valor[2] >= '8' ? 3 : 0;
+                    if (cabecera > 0) {
+                        origen = valor[..cabecera];
+                        var mensaje = LeerCan(origen, valor[cabecera..], pendientes);
+                        if (mensaje == null)
+                            continue;
+                        valor = mensaje;
+                    } else {
+                        (origen, valor) = QuitarEncabezadoNoCan(valor, comando);
                     }
                 }
+                if (valor.Length % 2 != 0)
+                    throw new InvalidDataException($"Byte incompleto en {comando}.");
 
-                for (int i = 0; i + 4 <= datos.Length; i += 4) {
-                    var bloque = datos.Substring(i, 4);
-
-                    if (bloque == "0000")
-                        continue;
-
-                    var dtc = DecodificarDtc(bloque);
-
-                    if (!string.IsNullOrWhiteSpace(dtc))
-                        dtcs.Add(dtc);
+                int? nrc = null;
+                if (valor.StartsWith("7F")) {
+                    if (valor.Length != 6 || valor.Substring(2, 2) != comando[..2])
+                        throw new InvalidDataException($"Respuesta negativa de {comando}: {valor}.");
+                    nrc = Convert.ToInt32(valor[4..], 16);
                 }
+                // La respuesta final sustituye a la "respuesta en proceso" de la misma ECU.
+                mensajes.RemoveAll(m => m.Origen == origen && m.Nrc == 0x78);
+                // Servicio (11) o PID (12) no soportado por esta ECU: otra puede responder (Tabla 10).
+                // El consumidor exige al menos una respuesta positiva.
+                if (nrc is 0x11 or 0x12)
+                    continue;
+                mensajes.Add(new MensajeEcu(origen, valor, nrc));
             }
-            return dtcs.OrderBy(x => x).ToList();
+            if (numerada != null || pendientes.Count > 0)
+                throw new InvalidDataException($"Faltan datos en la respuesta de {comando}.");
+            return mensajes;
         }
+
+        // SAE J1979 §6.3.5, Tabla 17: tres bytes de encabezado, datos y verificación.
+        // El tercer byte es la dirección física de la ECU que responde.
+        //   48 6B dd  ISO 9141-2 y J1850 a 10.4 kbit/s    41 6B dd  J1850 a 41.6 kbit/s
+        //   10LLLLLL F1 dd  ISO 14230-4, con LLLLLL = cantidad de datos
+        private static (string Origen, string Datos) QuitarEncabezadoNoCan(string valor, string comando) {
+            if (valor.Length < 10 || valor.Length > 22 || valor.Length % 2 != 0)
+                return ("", valor);
+            byte[] b = Convert.FromHexString(valor);
+            bool kwp = (b[0] & 0xC0) == 0x80 && b[1] == 0xF1;
+            if (!kwp && !(b[0] is 0x48 or 0x41 && b[1] == 0x6B))
+                return ("", valor);
+            byte servicio = Convert.ToByte(comando[..2], 16);
+            bool conocido = b[3] == servicio + 0x40 || (b[3] == 0x7F && b.Length > 5 && b[4] == servicio);
+            int n = b.Length - 1;
+            byte suma = 0;
+            for (int i = 0; i < n; i++)
+                suma += b[i];
+            bool integra = kwp ? b[n] == suma && (b[0] & 0x3F) == n - 3
+                : b[0] == 0x41 ? b[n] == Crc8J1850(b, n)
+                : b[n] == suma || b[n] == Crc8J1850(b, n);
+            if (conocido && integra)
+                return (valor.Substring(4, 2), valor[6..^2]);
+            // "41 6B ..." sin encabezado también es la respuesta legítima al PID 01 6B.
+            if (comando.Length >= 4 && valor.StartsWith($"{servicio + 0x40:X2}{comando[2..4]}"))
+                return ("", valor);
+            throw new InvalidDataException($"Encabezado o verificación incorrectos en {comando}.");
+        }
+
+        // CRC de SAE J1850: polinomio 1D, inicio FF y complemento final.
+        private static byte Crc8J1850(byte[] datos, int cantidad) {
+            int crc = 0xFF;
+            for (int i = 0; i < cantidad; i++) {
+                crc ^= datos[i];
+                for (int bit = 0; bit < 8; bit++)
+                    crc = (crc & 0x80) != 0 ? ((crc << 1) ^ 0x1D) & 0xFF : crc << 1;
+            }
+            return (byte)(crc ^ 0xFF);
+        }
+
+        private static string? LeerCan(string origen, string trama, Dictionary<string, Ensamble> pendientes) {
+            if (trama.Length < 4 || trama.Length > 16 || trama.Length % 2 != 0)
+                throw new InvalidDataException("Longitud de trama CAN inválida.");
+            int pci = Convert.ToInt32(trama[..2], 16);
+            if (pci >> 4 == 2) {
+                if (!pendientes.TryGetValue(origen, out var parcial))
+                    throw new InvalidDataException("Continuación CAN sin inicio de la misma ECU.");
+                var mensaje = parcial.Agregar(pci & 15, trama[2..]);
+                if (mensaje == null && trama.Length != 16)
+                    throw new InvalidDataException("Continuación CAN truncada.");
+                if (mensaje != null)
+                    pendientes.Remove(origen);
+                return mensaje;
+            }
+            if (pendientes.ContainsKey(origen))
+                throw new InvalidDataException("Nueva respuesta CAN antes de completar la anterior.");
+            if (pci is >= 1 and <= 7 && trama.Length >= 2 + pci * 2)
+                return trama.Substring(2, pci * 2);
+            if (pci >> 4 != 1 || trama.Length != 16)
+                throw new InvalidDataException("Inicio de trama CAN inválido.");
+            int longitud = Convert.ToInt32(trama[1..4], 16);
+            if (longitud <= 7)
+                throw new InvalidDataException("Longitud ISO-TP inválida.");
+            var inicio = new Ensamble(longitud, 0);
+            inicio.Agregar(0, trama[4..]);
+            pendientes.Add(origen, inicio);
+            return null;
+        }
+        internal static List<string> ProcesarRawDtc(string raw, string modo, bool? can = null) {
+            string cabecera = modo.ToUpperInvariant() switch {
+                "03" => "43", "07" => "47", "0A" => "4A",
+                _ => throw new ArgumentException("Modo DTC inválido.", nameof(modo))
+            };
+            // Conservar las repeticiones entre ECU para contrastar el total con 0101.
+            var codigos = new List<string>();
+            bool respondio = false;
+            foreach (var (_, mensaje, _) in ExigirPositivas(LeerMensajes(raw, modo.ToUpperInvariant()), modo)) {
+                if (!mensaje.StartsWith(cabecera) || mensaje.Length < 4)
+                    throw new InvalidDataException($"Respuesta incompleta de {modo}.");
+                string datos = mensaje.Substring(2);
+                // CAN incluye cantidad. En protocolos anteriores cada DTC ocupa dos bytes.
+                // §§7.3 y 8.3: sin contador en protocolos previos a CAN, con contador en CAN.
+                bool conCantidad = datos.Length % 4 == 2;
+                if (can.HasValue && can.Value != conCantidad)
+                    throw new InvalidDataException($"Formato de DTC incompatible con el protocolo en {modo}.");
+                if (conCantidad) {
+                    int cantidad = Convert.ToInt32(datos.Substring(0, 2), 16);
+                    datos = datos.Substring(2);
+                    if (datos.Length != cantidad * 4)
+                        throw new InvalidDataException($"Longitud incorrecta en {modo}.");
+
+                }
+                for (int i = 0; i < datos.Length; i += 4) {
+                    var codigo = datos.Substring(i, 4);
+                    if (codigo == "0000") {
+                        if (conCantidad)
+                            throw new InvalidDataException($"Código faltante en {modo}.");
+                        continue;
+                    }
+                    codigos.Add(DecodificarDtc(codigo));
+                }
+                respondio = true;
+            }
+            if (!respondio)
+                throw new InvalidDataException($"No se recibió respuesta al modo {modo}.");
+            return codigos.OrderBy(x => x).ToList();
+        }
+
         private static string DecodificarDtc(string hex4) {
             if (string.IsNullOrWhiteSpace(hex4) || hex4.Length != 4)
                 return "";
@@ -1395,13 +1358,13 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         }
 
         public List<string> ReadStoredDtcs(string rawModo03 = "03") 
-            => ProcesarRawDtc(ExecRaw(rawModo03), rawModo03);
+            => LeerDtcs(rawModo03);
 
         public List<string> ReadCurrentDtcs(string rawModo07 = "07")
-            => ProcesarRawDtc(ExecRaw(rawModo07), rawModo07);  // modo 07 → respuesta 47
+            => LeerDtcs(rawModo07);  // modo 07 → respuesta 47
 
         public List<string> ReadPermanentDtcs(string rawModo0A = "0A")
-            => ProcesarRawDtc(ExecRaw(rawModo0A), rawModo0A);  // modo 0A → respuesta 4A
+            => LeerDtcs(rawModo0A);  // modo 0A → respuesta 4A
 
 
         // ====== Monitor Status (PID 01 01) ======
@@ -1418,243 +1381,112 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         /// MessageCount de CVN. Indica cuántos mensajes/entradas de CVN vendrán al consultar 0906.
         /// Devuelve null si no hay dato.
         /// </summary>
-        public int? ReadCvnMessageCount(int timeoutMs = 4000) {
-            var a = ReadPidAMod09("0905", timeoutMs); // 49 05 XX
-            return a.HasValue ? (int?)a.Value : null;
-        }
+        public int? ReadCvnMessageCount(int timeoutMs = 4000)
+            => LeerConteo09("0905", timeoutMs);
 
         /// <summary>
         /// PID 0906 (Service 09 InfoType 06):
         /// Lee CVN(s). Usa 0905 como guía si está disponible.
         /// Retorna lista de CVN en hex de 8 caracteres (4 bytes).
         /// </summary>
-        public string ReadCvnsRobusto(int? expected, int timeoutMs0906 = 10_000) {
-
-            ExecRaw("ATCAF1", 600);
-            ExecRaw("ATH1", 600);
-            ExecRaw("ATS0", 600);
-            ExecRaw("ATAT1", 600);
-            ExecRaw("ATE0", 600);
-            ExecRaw("ATST96", 600);
-
-            var resp = ExecRaw("0906", timeoutMs0906);
-            if (string.IsNullOrWhiteSpace(resp))
-                return string.Empty;
-
-            var bytes = ExtractHexBytes(resp);
-
-            // Para poder leer: 49 06 idx A B C D => 7 bytes
-            if (bytes.Count < 7)
-                return string.Empty;
-
-            var byIndex = new Dictionary<int, string>();
-
-            for (int i = 0; i <= bytes.Count - 7; i++) {
-                if (bytes[i] != 0x49 || bytes[i + 1] != 0x06)
-                    continue;
-
-                int idx = bytes[i + 2];
-                byte A = bytes[i + 3];
-                byte B = bytes[i + 4];
-                byte C = bytes[i + 5];
-                byte D = bytes[i + 6];
-
-                if (!byIndex.ContainsKey(idx))
-                    byIndex[idx] = ToHex8(A, B, C, D);
-
-                if (expected.HasValue && expected.Value > 0 && byIndex.Count >= expected.Value)
-                    break;
-            }
-
-            if (byIndex.Count == 0)
-                return string.Empty;
-
-            var result = byIndex.OrderBy(kv => kv.Key).Select(kv => kv.Value);
-            return string.Join(" || ", result);
-        }
-
-        // ----------------- Helpers -----------------
-
-        /// <summary>
-        /// Extrae bytes hex (00-FF) desde un texto (con o sin espacios/headers/ruido).
-        /// </summary>
-        private static List<byte> ExtractHexBytes(string text) {
-            var list = new List<byte>(256);
-
-            // Filtra únicamente pares hex
-            for (int i = 0; i < text.Length - 1; i++) {
-                char c1 = text[i];
-                char c2 = text[i + 1];
-
-                if (!IsHex(c1) || !IsHex(c2))
-                    continue;
-
-                string pair = new string(new[] { c1, c2 });
-                if (byte.TryParse(pair, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b))
-                    list.Add(b);
-
-                i++; // saltar el segundo char del par
-            }
-
-            return list;
-        }
-
+        public string ReadCvnsRobusto(int? expected, int timeoutMs0906 = 10_000)
+            => string.Join(" || ", LeerCvns(expected, timeoutMs0906));
         private static bool IsHex(char c) {
             c = char.ToUpperInvariant(c);
             return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F');
         }
 
-        private static string ToHex8(byte a, byte b, byte c, byte d)
-            => a.ToString("X2") + b.ToString("X2") + c.ToString("X2") + d.ToString("X2");
-        
-        
-        // ACTUALIZACIÓN 20/05/2026:
-        // Nuevo método para seleccionar la mejor respuesta de readiness (PID 01 01)
-        // en caso de múltiples frames "4101" en la respuesta,
-        // lo cual es común en algunas ECUs que envían datos con padding o bytes adicionales.
-        // Este método extrae todas las frames válidas, calcula un "readiness score"
-        // heurístico basado en la cantidad de monitores disponibles y completos,
-        // y selecciona la que tenga el mejor score para interpretar
-        // el estado de los monitores.
-
-        private ReadinessFrame? SelectBestReadinessFrame(string compact) {
-            return ExtractReadinessFrames(compact)
-                .OrderByDescending(f => f.ReadinessScore)
-                .FirstOrDefault();
-        }
-        private List<ReadinessFrame> ExtractReadinessFrames(string compact) {
-            var frames = new List<ReadinessFrame>();
-            for (int i = 0; i <= compact.Length - 12; i++) {
-                if (!compact.Substring(i, 4)
-                    .Equals("4101", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                string raw = compact.Substring(i, 12);
-                try {
-
-                    var frame = new ReadinessFrame {
-                        Raw = raw,
-                        A = Convert.ToByte(raw.Substring(4, 2), 16),
-                        B = Convert.ToByte(raw.Substring(6, 2), 16),
-                        C = Convert.ToByte(raw.Substring(8, 2), 16),
-                        D = Convert.ToByte(raw.Substring(10, 2), 16)
-                    };
-                    frames.Add(frame);
-                } catch(FormatException e) {
-                    SivevLogger.Error($"Error al parsear readiness frame: '{raw}' - {e.Message}");
-                }
-            }
-            return frames;
-        }
 
         public MonitorStatus? ReadStatus() {
             try {
-                // Limpia formato y consulta PID 01 01
-                ExecRaw("ATCAF1", 600);
-                ExecRaw("ATH0", 600);
-                ExecRaw("ATS0", 600);
-                ExecRaw("ATAT1", 600);
-
-                var resp = ExecRaw("0101", 4000);
-                var compact = resp.Replace(" ", "").Replace("\r", "").Replace("\n", "");
-                
-                var best = SelectBestReadinessFrame(compact);
-                if (best == null)
-                    return null;
-                byte A = best.A;
-                byte B = best.B;
-                byte C = best.C;
-                byte D = best.D;
-                /* 
-                 * Cambio para selecionar la mejor ECU en caso de respuestas múltiples, 
-                 * en lugar de buscar el primer "4101" que a veces puede venir con datos basura o padding.
-                 *
-                //var idx = compact.IndexOf("4101", StringComparison.OrdinalIgnoreCase);
-                if (idx < 0 || compact.Length < idx + 12) return null; // necesitamos al menos A..D (4 bytes)
-
-                // Extrae A,B,C,D como bytes
-                byte A = Convert.ToByte(compact.Substring(idx + 4, 2), 16);
-                byte B = Convert.ToByte(compact.Substring(idx + 6, 2), 16);
-                byte C = Convert.ToByte(compact.Substring(idx + 8, 2), 16);
-                byte D = Convert.ToByte(compact.Substring(idx + 10, 2), 16);
-                */
-                var status = new MonitorStatus {
-                    MIL = (A & 0x80) != 0,
-                    DtcCount = A & 0x7F
-                };
-
-                // Heurística estándar: bit 3 de B indica tipo de ignición:
-                // 0 = Spark        (gasolina),
-                // 1 = Compression  (diésel)
-                bool compressionIgnition = (B & 0x08) != 0;
-
-                // Monitores "continuos" (se reportan siempre en B y su "complete" en C)
-                void AddCont(string name, int bit) {
-                    bool avail = (B & (1 << bit)) != 0;           // B2..B0
-                    bool comp  = (B & (1 << (bit + 4))) == 0;     // B6..B4  (0 = completo)
-                    status.Monitors[name] = (avail, comp);
-                }
-
-                AddCont("MISFIRE_MONITORING", 0);
-                AddCont("FUEL_SYSTEM_MONITORING", 1);
-                AddCont("COMPONENT_MONITORING", 2);
-
-                // Para los no continuos:
-                // Spark(gasolina): disponibilidad en C, complete en D, bits 0..7:
-                //          [0]CATALYST,
-                //          [1]HEATED_CATALYST,
-                //          [2]EVAPORATIVE_SYSTEM,
-                //          [3]SECONDARY_AIR_SYSTEM,
-                //          [4]A/C_REFRIGERANT,
-                //          [5]OXYGEN_SENSOR,
-                //          [6]OXYGEN_SENSOR_HEATER,
-                //          [7]EGR_VVT_SYSTEM
-
-                // Diesel:  disponibilidad en C, complete en D, bits típicos:
-                //          usaremos un mapeo común en la práctica: 
-                //          [0].-NMHC_CATALYST,
-                //          [1].-NOX_SCR_AFTERTREATMENT,
-                //          [2].-BOOST_PRESSURE,
-                //          [3].-EXHAUST_GAS_SENSOR,
-                //          [4].-PM_FILTER,
-                //          [7].-EGR_VVT_SYSTEM
-                if (!compressionIgnition) {
-                    var sparkMap = new (string name, int bit)[] {
-                        ("CATALYST_MONITORING", 0),
-                        ("HEATED_CATALYST_MONITORING", 1),
-                        ("EVAPORATIVE_SYSTEM_MONITORING", 2),
-                        ("SECONDARY_AIR_SYSTEM_MONITORING", 3),
-                        ("AC_REFRIGERANT_MONITORING", 4),
-                        ("OXYGEN_SENSOR_MONITORING", 5),
-                        ("OXYGEN_SENSOR_HEATER_MONITORING", 6),
-                        ("EGR_VVT_SYSTEM_MONITORING", 7),
-                    };
-                    foreach (var (name, bit) in sparkMap) {
-                        bool avail = (C & (1 << bit)) != 0;           // C
-                        bool comp  = (D & (1 << bit)) == 0;           // D (0 = completo)
-                        status.Monitors[name] = (avail, comp);
-                    }
-                } else {
-                    var dieselMap = new (string name, int bit)[] {
-                        ("NMHC_CATALYST_MONITORING", 0),
-                        ("NOX_SCR_AFTERTREATMENT_MONITORING", 1),
-                        ("BOOST_PRESSURE_MONITORING", 2),
-                        ("EXHAUST_GAS_SENSOR_MONITORING", 3),
-                        ("PM_FILTER_MONITORING", 4),
-                        ("EGR_VVT_SYSTEM_MONITORING", 7),
-                    };
-                    foreach (var (name, bit) in dieselMap) {
-                        bool avail = (C & (1 << bit)) != 0;           // C
-                        bool comp  = (D & (1 << bit)) == 0;           // D (0 = completo)
-                        status.Monitors[name] = (avail, comp);
-                    }
-                }
-
-                return status;
+                return LeerEstadoRequerido();
             } catch (Exception e) {
-                SivevLogger.Error($"Error al leer Monitor Status (PID 01 01): {e.Message}");
-                return null; // seguridad: nunca truenes la app si la ECU no soporta este PID
+                SivevLogger.Error($"Error al leer monitores OBD: {e.Message}");
+                return null;
             }
         }
+
+        internal MonitorStatus LeerEstadoRequerido() {
+            // Limpia formato y consulta PID 01 01
+            ExecRaw("ATCAF1", 600);
+            ExecRaw("ATH1", 600);   // identificar a cada ECU
+            ExecRaw("ATS0", 600);
+            ExecRaw("ATAT1", 600);
+
+            if (_uds)
+                return LeerEstadoUds();
+
+            string respuesta = EjecutarComando("0101", 4000, true);
+            if (SinRespuesta(respuesta, "0101") && DetectarUdsEnProtocoloActual())
+                return LeerEstadoUds();
+            return InterpretarEstado(respuesta)
+                ?? throw new InvalidDataException("0101: falta la respuesta 41 01 con los cuatro bytes de estado.");
+        }
+
+        internal static MonitorStatus? InterpretarEstado(string respuesta) {
+            var tramas = new List<ReadinessFrame>();
+            foreach (var (_, linea, _) in ExigirPositivas(LeerMensajes(respuesta, "0101"), "0101")) {
+                if (!linea.StartsWith("4101") || linea.Length != 12)
+                    return null;
+                tramas.Add(new ReadinessFrame {
+                    Raw = linea.Substring(0, 12),
+                    A = Convert.ToByte(linea.Substring(4, 2), 16),
+                    B = Convert.ToByte(linea.Substring(6, 2), 16),
+                    C = Convert.ToByte(linea.Substring(8, 2), 16),
+                    D = Convert.ToByte(linea.Substring(10, 2), 16)
+                });
+            }
+            if (tramas.Count == 0)
+                return null;
+            // SAE J1979 §6.2.1: procesar todas las respuestas. La tabla de monitores
+            // obligatorios se aplica después, según el tipo de SBD y el vehículo.
+            var status = new MonitorStatus {
+                MIL = tramas.Any(t => (t.A & 0x80) != 0),
+                DtcCount = tramas.Sum(t => t.A & 0x7F)
+            };
+
+            void Registrar(string nombre, int bit, byte soportados, byte pendientes) {
+                if ((soportados & (1 << bit)) == 0) {
+                    status.Monitors.TryAdd(nombre, (false, true));
+                    return;
+                }
+                bool completo = (pendientes & (1 << bit)) == 0;
+                if (status.Monitors.TryGetValue(nombre, out var previo) && previo.available)
+                    completo &= previo.complete;
+                status.Monitors[nombre] = (true, completo);
+            }
+
+            foreach (var trama in tramas) {
+                Registrar("MISFIRE_MONITORING", 0, trama.B, (byte)(trama.B >> 4));
+                Registrar("FUEL_SYSTEM_MONITORING", 1, trama.B, (byte)(trama.B >> 4));
+                Registrar("COMPONENT_MONITORING", 2, trama.B, (byte)(trama.B >> 4));
+                var mapa = trama.CompressionIgnition ? MonitoresCompresion : MonitoresChispa;
+                foreach (var (nombre, bit) in mapa)
+                    Registrar(nombre, bit, trama.C, trama.D);
+            }
+            return status;
+        }
+
+
+        private static readonly (string nombre, int bit)[] MonitoresChispa = {
+            ("CATALYST_MONITORING", 0),
+            ("HEATED_CATALYST_MONITORING", 1),
+            ("EVAPORATIVE_SYSTEM_MONITORING", 2),
+            ("SECONDARY_AIR_SYSTEM_MONITORING", 3),
+            ("AC_REFRIGERANT_MONITORING", 4),
+            ("OXYGEN_SENSOR_MONITORING", 5),
+            ("OXYGEN_SENSOR_HEATER_MONITORING", 6),
+            ("EGR_VVT_SYSTEM_MONITORING", 7),
+        };
+
+        private static readonly (string nombre, int bit)[] MonitoresCompresion = {
+            ("NMHC_CATALYST_MONITORING", 0),
+            ("NOX_SCR_AFTERTREATMENT_MONITORING", 1),
+            ("BOOST_PRESSURE_MONITORING", 2),
+            ("EXHAUST_GAS_SENSOR_MONITORING", 3),
+            ("PM_FILTER_MONITORING", 4),
+            ("EGR_VVT_SYSTEM_MONITORING", 7),
+        };
 
         /*
          FUNCIONES AGREGADAS 19/08/2026: Lectura de parámetros de motor (PID 01 02) y otros PIDs extendidos.
@@ -1779,152 +1611,8 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         public decimal? B2S2_V() => ReadWidebandVoltage("0129");
 
 
-        public byte[]? ReadPidBytes(string pid, int timeout, int expectedBytes) {
-            var resp = ExecRaw(pid, timeout);
-            if (string.IsNullOrWhiteSpace(resp))
-                return null;
-
-            var isoPayload = new List<byte>();
-            // Para respuestas ATH0 tipo:
-            // 0:4178...
-            // 1:FFFFFFFF...
-            var numberedPayload = new List<byte>();
-            bool hasNumberedFrames = false;
-            int? totalLength = null;
-            string[] lines = resp.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries);
-
-            foreach (string rawLine in lines) {
-                string line = rawLine.Trim().TrimEnd('>').Replace(" ", "");
-                if (string.IsNullOrWhiteSpace(line))
-                    continue;
-
-                if (line.Contains("SEARCHING", StringComparison.OrdinalIgnoreCase) ||
-                    line.Contains("NODATA", StringComparison.OrdinalIgnoreCase) ||
-                    line.Contains("STOPPED", StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                // -------------------------------------------
-                // ATH0 + respuesta multilínea del ELM:
-                //
-                // 00B
-                // 0:4178FFFFFFFF
-                // 1:FFFFFFFFFF0000
-                // -------------------------------------------
-                int colon = line.IndexOf(':');
-                if (colon >= 0) {
-                    string hex = line.Substring(colon + 1);
-                    if (hex.Length % 2 != 0 ||
-                        !hex.All(Uri.IsHexDigit))
-                        continue;
-                    hasNumberedFrames = true;
-                    for (int i = 0; i < hex.Length; i += 2) {
-                        numberedPayload.Add(
-                            Convert.ToByte(hex.Substring(i, 2), 16));
-                    }
-                    continue;
-                }
-
-                // -------------------------------------------
-                // ATH1 - CAN 29 bits
-                //
-                // 18DAF111100B4178FFFFFFFF
-                // ^^^^^^^^
-                // Header CAN de 8 caracteres
-                // -------------------------------------------
-
-                if (!line.All(Uri.IsHexDigit))
-                    continue;
-
-                // Una trama CAN 29-bit necesita al menos:
-                // 8 chars header + PCI
-                if (line.Length < 10)
-                    continue;
-
-                // Quitamos 18DAF111
-                string frameHex = line.Substring(8);
-
-                if (frameHex.Length % 2 != 0)
-                    continue;
-
-                var frame = new List<byte>();
-
-                for (int i = 0; i < frameHex.Length; i += 2) {
-                    frame.Add(Convert.ToByte(frameHex.Substring(i, 2), 16));
-                }
-
-                if (frame.Count == 0)
-                    continue;
-
-                byte pci = frame[0];
-                int frameType = pci >> 4;
-
-                switch (frameType) {
-                    // Single Frame
-                    // Ejemplo:
-                    // 04 41 0C 0F A0
-                    case 0x0: {
-                            int length = pci & 0x0F;
-                            if (frame.Count < 1 + length)
-                                continue;
-                            isoPayload.AddRange(
-                                frame.Skip(1).Take(length));
-                            totalLength = length;
-                            break;
-                        }
-
-                    // First Frame
-                    // Ejemplo:
-                    // 10 0B 41 78 FF FF FF FF
-                    case 0x1: {
-
-                            if (frame.Count < 2)
-                                continue;
-                            totalLength =
-                                ((pci & 0x0F) << 8) |
-                                frame[1];
-                            isoPayload.AddRange(
-                                frame.Skip(2));
-                            break;
-                        }
-
-                    // Consecutive Frame
-                    // Ejemplo:
-                    // 21 FF FF FF FF FF 00 00
-                    case 0x2: {
-                            isoPayload.AddRange(
-                                frame.Skip(1));
-                            break;
-                        }
-                }
-                if (totalLength.HasValue &&
-                    isoPayload.Count >= totalLength.Value) {
-                    isoPayload =  isoPayload.Take(totalLength.Value).ToList();
-                    break;
-                }
-            }
-            List<byte> payload = hasNumberedFrames ? numberedPayload : isoPayload;
-            if (payload.Count == 0)
-                return null;
-
-            // 0178 -> buscamos 41 78
-            byte responsePid;
-            try {
-                responsePid =
-                    Convert.ToByte(pid.Substring(2, 2), 16);
-            } catch {
-                return null;
-            }
-            for (int i = 0; i <= payload.Count - (expectedBytes + 2); i++) {
-                if (payload[i] == 0x41 &&
-                    payload[i + 1] == responsePid) {
-                    return payload
-                        .Skip(i + 2)
-                        .Take(expectedBytes)
-                        .ToArray();
-                }
-            }
-            return null;
-        }
+        public byte[]? ReadPidBytes(string pid, int timeout, int expectedBytes)
+            => ConsultarPid(pid, timeout, expectedBytes);
         private short? ReadEgt(string pid, int sensor, int timeout = 5000) {
             var data = ReadPidBytes(pid, timeout, 9);
             if (data == null || data.Length < 9)

@@ -7,6 +7,20 @@ using System.Threading.Tasks;
 
 namespace SQLSIVEV.Infrastructure.Utils {
     public sealed class Logs {
+        // Respaldo local si la estación tiene desactivada la traza completa o falla el archivo de sesión.
+        internal static void RegistrarFalloObd(string mensaje) {
+            try {
+                var ahora = DateTime.Now;
+                string carpeta = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "SIVEV", "LogsOBD");
+                Directory.CreateDirectory(carpeta);
+                File.AppendAllText(Path.Combine(carpeta, $"DiagnosticoOBD-{ahora:yyyy-MM-dd}.log"),
+                    $"{ahora:HH:mm:ss.fff} {mensaje}{Environment.NewLine}");
+            } catch (Exception ex) {
+                SivevLogger.Warning($"No se pudo escribir el diagnóstico local OBD: {ex.Message}");
+            }
+        }
+
         public static string CrearRutaLogObd(string placa, string verificacionId, string centroServidor) {
             string servidor = $"SIVSRV{centroServidor}";
             string rutaServidor = $@"\\{servidor}\SIVEV_LogsOBD";
