@@ -105,8 +105,12 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
 
         // Tabla 4: $01 PID xx pasa a $22 DID $F4xx. Los datos conservan longitud y escala según
         // el ejemplo J1699-5; una longitud distinta se rechaza en InterpretarPid.
+        // Las máscaras de $09 (0900, 0920...) pasan a $22 DID $F8xx (§8.9.1, p. 68).
         private string ComandoPid(string cmd)
-            => _uds && cmd.StartsWith("01") ? "22F4" + cmd[2..] : cmd;
+            => !_uds ? cmd
+                : cmd.StartsWith("01") ? "22F4" + cmd[2..]
+                : cmd.StartsWith("09") && Convert.ToInt32(cmd[2..], 16) % 0x20 == 0 ? "22F8" + cmd[2..]
+                : cmd;
 
         // La respuesta a 22F501 siempre ocupa varias tramas. Sin encabezados, las de dos ECU se
         // mezclan sin remedio; por eso estas consultas aseguran ATH1 aunque otro método lo haya cambiado.
@@ -185,6 +189,38 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
 
         #endregion
 
+        #region Identificación (22 F8xx)
+
+        // §8.9.2.4 y Tablas 78 a 86: los mismos datos que el servicio 09, sin el byte de cantidad.
+        // Cada ECU entrega uno o más registros completos de ancho fijo. La ECU del motor va primero.
+        internal static List<byte[]> InterpretarInfo22(List<(string Ecu, string Datos)> respuestas, string did, int ancho) {
+            var registros = new List<byte[]>();
+            foreach (var (ecu, datos) in MotorPrimero(respuestas)) {
+                byte[] b = Convert.FromHexString(datos[6..]);
+                if (b.Length == 0 || b.Length % ancho != 0)
+                    throw new InvalidDataException($"{did}: longitud incorrecta de la ECU {ecu}: {datos}.");
+                for (int i = 0; i < b.Length; i += ancho)
+                    registros.Add(b[i..(i + ancho)]);
+            }
+            return registros;
+        }
+
+        private static IEnumerable<(string Ecu, string Datos)> MotorPrimero(List<(string Ecu, string Datos)> respuestas)
+            => respuestas.OrderBy(r => EsEcuMotor(r.Ecu) ? 0 : 1).ThenBy(r => r.Ecu, StringComparer.Ordinal);
+
+        // Mismo valor que InterpretarEcuAddress: el primer byte del NOMBRE de la ECU, no una dirección.
+        private string? LeerEcuAddressUds() {
+            try {
+                return MotorPrimero(ConsultarUds("22F80A", 3000)).Where(r => r.Datos.Length >= 8)
+                    .Select(r => r.Datos.Substring(6, 2)).FirstOrDefault();
+            } catch (Exception ex) when (ex is InvalidDataException or TimeoutException) {
+                _logger?.Error($"22F80A: {ex.Message}");
+                return null;
+            }
+        }
+
+        #endregion
+
         #region Monitores (22 F501)
 
         private MonitorStatus LeerEstadoUds() {
@@ -256,7 +292,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
             }
 
             // F501 reporta "sensor de gases de escape", no "sensor de oxígeno". Se conserva con su nombre
-            // y no se copia a OXYGEN_SENSOR_MONITORING: RBGR.cs guarda Sso = 0 (sin dato). Tampoco se
+            // y no se copia a OXYGEN_SENSOR_MONITORING: RBGR.cs guarda Sso = 4 (no incluido). Tampoco se
             // deduce nada sobre el calefactor del sensor ni sobre el A/C.
             return status;
         }

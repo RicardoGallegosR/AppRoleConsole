@@ -40,6 +40,9 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         private Elm327? _elm;
         private LecturaHumosDto? _lectura;
 
+        /// <summary>Motivo para el operador cuando SpSetHumosAsync devuelve MuestreoCompleto = false.</summary>
+        public string? MotivoIncompleta { get; private set; }
+
         public Humos(IObdLogger? logger = null, int baud = 38400, int readTimeoutMs = 6000, int writeTimeoutMs = 1200) {
             _logger = logger;
             _baud = baud;
@@ -289,6 +292,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         /// Ejecutar cuando comience la fase de medición, después de PrepararAsync.
         /// Ventana de al menos 30 segundos desde la primera lectura válida hasta la de cierre.
         /// No califica el resultado visual ni guarda en SQL.
+        /// Si la medición se interrumpe devuelve MuestreoCompleto = false, sin lecturas, y MotivoIncompleta.
         /// </summary>
         public Task<LecturaHumosDto> SpSetHumosAsync(IProgress<string>? progreso = null, IProgress<int>? porcentaje = null, IProgress<short?>? rpmProgress = null, IProgress<decimal?>? batteryProgress = null, CancellationToken ct = default,
             IProgress<long>? inicioMuestreo = null, IProgress<int>? muestrasProgress = null) {
@@ -296,6 +300,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                 var elm = _elm ?? throw new InvalidOperationException("Primero ejecuta PrepararAsync.");
                 var dto = _lectura ?? throw new InvalidOperationException("No hay una lectura de humos preparada.");
 
+                MotivoIncompleta = null;
                 try {
                     TomarLecturas(elm, dto, progreso, porcentaje, rpmProgress, batteryProgress,
                         ct, inicioMuestreo, muestrasProgress);
@@ -306,6 +311,14 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                 } catch (OperationCanceledException) {
                     SivevLogger.Warning("Humos. Muestreo cancelado; no se debe tratar como prueba completa.", SivevOrigen.Humos);
                     throw;
+
+                } catch (MedicionIncompletaException ex) {
+                    // Situación esperada: se informa al llamador para que el operador pueda reintentar.
+                    SivevLogger.Warning($"Humos. Medición incompleta: {ex.Message}", SivevOrigen.Humos);
+                    dto.MuestreoCompleto = false;
+                    dto.Lecturas.Clear();
+                    MotivoIncompleta = ex.Message;
+                    return dto;
 
                 } catch (Exception ex) {
                     SivevLogger.Error($"Humos. Error durante el muestreo: {ex.Message}", SivevOrigen.Humos);

@@ -334,10 +334,13 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
                         etapa = "datos complementarios";
                         porcentaje?.Report(i++);
 
+                        // 4 = no incluido: J1979-2 no reporta ese monitor en F501. Un fallo de lectura no llega
+                        // aquí (LeerEstadoRequerido lanza la excepción). En J1979 se conserva 0.
+                        byte sinMonitor = elm.EsJ1979_2 ? (byte)4 : (byte)0;
                         var monitorCodes = new Dictionary<string, byte?>(StringComparer.OrdinalIgnoreCase);
                         foreach (var name in expected) {
                             monitorCodes[name] = status.Monitors.TryGetValue(name, out var tuple)
-                                ? MapMonitorCode(tuple) : (byte)0;
+                                ? MapMonitorCode(tuple) : sinMonitor;
                         }
 
                         p1.Sdciic = monitorCodes["MISFIRE_MONITORING"] ?? 0;           // Misfire

@@ -511,6 +511,10 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
 
         private List<byte[]> LeerInfo09(string cmd, int ancho, int timeoutMs) {
             try {
+                if (_uds) {
+                    string did = "22F8" + cmd[2..];
+                    return InterpretarInfo22(ConsultarUds(did, timeoutMs), did, ancho);
+                }
                 return InterpretarInfo09(ExecRaw(cmd, timeoutMs), cmd, ancho);
             } catch (Exception ex) when (ex is InvalidDataException or TimeoutException) {
                 _logger?.Error($"InfoType {cmd}: {ex.Message}");
@@ -533,8 +537,16 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
 
         private List<string> LeerCvns(int? esperados, int timeout) {
             var valores = LeerInfo09("0906", 4, timeout);
-            if (esperados > 0 && valores.Count != esperados)
+            // 0905 cuenta mensajes, no CVN (SAE J1979 §7.9.3.3, p. 83). En CAN un solo mensaje puede traer
+            // varios CVN y la cantidad válida es la que declara 0906 (§8.9.3.3, p. 132), que ya se comprobó
+            // contra la longitud recibida. Recibir más de lo anunciado no es una lectura incompleta.
+            if (esperados > 0 && valores.Count < esperados)
                 throw new InvalidDataException($"0906: se esperaban {esperados} CVN y llegaron {valores.Count}.");
+            if (esperados > 0 && valores.Count > esperados) {
+                string aviso = $"0905 anunció {esperados} y 0906 entregó {valores.Count} CVN completos. Se conservan todos.";
+                _logger?.Info(aviso);
+                SivevLogger.Information(aviso, SivevOrigen.Scanner);
+            }
             return valores.Select(v => Convert.ToHexString(v)).ToList();
         }
 
@@ -560,7 +572,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         // dos valores diferentes sin ECU del motor identificada son ambiguos.
         // En las máscaras, un bit encendido en cualquier ECU permite consultar ese PID.
         internal static byte[]? InterpretarPid(string respuesta, string comando, int longitud) {
-            if (!Regex.IsMatch(comando, @"^(01|09|22[fF]4)[0-9a-fA-F]{2}$") || longitud <= 0)
+            if (!Regex.IsMatch(comando, @"^(01|09|22[fF][48])[0-9a-fA-F]{2}$") || longitud <= 0)
                 throw new ArgumentException("Se requiere un PID de modo 01 o 09 y su longitud.");
             comando = comando.ToUpperInvariant();
             string prefijo = (comando[..2] switch { "09" => "49", "22" => "62", _ => "41" }) + comando[2..];
@@ -607,6 +619,8 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         }
 
         private int? LeerConteo09(string cmd, int timeoutMs) {
+            if (_uds)
+                return null;    // J1979-2 no usa contadores de mensajes (§8.9.2.4, p. 70)
             try {
                 return SumarConteo09(ExecRaw(cmd, timeoutMs), cmd);
             } catch (Exception ex) when (ex is InvalidDataException or TimeoutException) {
@@ -694,7 +708,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         // PID 011C - OBD requirements to which vehicle is designed
         //public string? NormaObd { get; init; }
 
-        
+
 
         public byte? LeerNormativaObdVehiculo() {
             if (_uds)
@@ -935,31 +949,40 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
             int A = valor.Value;
 
 
+            // Valores del ejemplo J1699-5 (VerifyPIDSupportAndData.c, szFUEL_TYPE); falta cotejar con SAE J1979-DA.
+            // 23 no se traduce: ese mismo archivo indica que J1979 le dio dos significados.
             return A switch {
+                0 => "No disponible",
                 1 => "Gasolina",
                 2 => "Metanol",
                 3 => "Etanol",
                 4 => "Diésel",
-                5 => "Gas Natural Comprimido (CNG)",
-                6 => "Gas Natural Licuado (LNG)",
-                7 => "Gas LP (Propano)",
-                8 => "Híbrido Gasolina",
-                9 => "Híbrido Diésel",
-                10 => "Eléctrico",
-                11 => "Bifuel (Gasolina)",
-                12 => "Bifuel (Metanol)",
-                13 => "Bifuel (Etanol)",
-                14 => "Bifuel (GLP)",
-                15 => "Bifuel (CNG)",
-                16 => "Bifuel (LNG)",
-                17 => "Bifuel (Propano)",
-                18 => "Gasolina + Hidrógeno",
-                19 => "Diésel + Hidrógeno",
-                20 => "PHEV Gasolina",
-                21 => "PHEV Diésel",
-                22 => "PHEV Hidrógeno",
-                23 => "Híbrido No-Recargable",
-                24 => "Hidrógeno (H₂)",
+                5 => "Gas LP",
+                6 => "Gas Natural Comprimido (CNG)",
+                7 => "Propano",
+                8 => "Eléctrico",
+                9 => "Bicombustible (usando gasolina)",
+                10 => "Bicombustible (usando metanol)",
+                11 => "Bicombustible (usando etanol)",
+                12 => "Bicombustible (usando gas LP)",
+                13 => "Bicombustible (usando CNG)",
+                14 => "Bicombustible (usando propano)",
+                15 => "Bicombustible (usando batería)",
+                16 => "Bicombustible (batería y combustión)",
+                17 => "Híbrido Gasolina",
+                18 => "Híbrido Etanol",
+                19 => "Híbrido Diésel",
+                20 => "Híbrido (usando batería)",
+                21 => "Híbrido (batería y combustión)",
+                22 => "Híbrido (en regeneración)",
+                24 => "Bicombustible (usando gas natural)",
+                25 => "Bicombustible (usando diésel)",
+                26 => "Gas Natural (CNG o LNG)",
+                27 => "Dual Diésel y CNG",
+                28 => "Dual Diésel y LNG",
+                29 => "Celda de combustible (hidrógeno)",
+                30 => "Hidrógeno (combustión interna)",
+                31 => "Queroseno",
                 _ => $"Tipo desconocido (A = {A})"
             };
         }
@@ -976,11 +999,13 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         }
         // public int? intTipoCombustible0907 { get; init; }
         public byte? intTipoCombustible0907()
-            => ConsultarPid("0907", 9000, 1)?[0];
+            => _uds ? null : ConsultarPid("0907", 9000, 1)?[0];
 
 
 
         public string? EcuAddress() {
+            if (_uds)
+                return LeerEcuAddressUds();
             return InterpretarEcuAddress(ExecRaw("090A", 3000));
         }
 
@@ -1301,7 +1326,9 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
         }
         internal static List<string> ProcesarRawDtc(string raw, string modo, bool? can = null) {
             string cabecera = modo.ToUpperInvariant() switch {
-                "03" => "43", "07" => "47", "0A" => "4A",
+                "03" => "43",
+                "07" => "47",
+                "0A" => "4A",
                 _ => throw new ArgumentException("Modo DTC inválido.", nameof(modo))
             };
             // Conservar las repeticiones entre ECU para contrastar el total con 0101.
@@ -1357,7 +1384,7 @@ namespace SQLSIVEV.Infrastructure.Devices.Obd {
             return $"{sistema}{primerDigito}{segundoDigito:X}{b2:X2}";
         }
 
-        public List<string> ReadStoredDtcs(string rawModo03 = "03") 
+        public List<string> ReadStoredDtcs(string rawModo03 = "03")
             => LeerDtcs(rawModo03);
 
         public List<string> ReadCurrentDtcs(string rawModo07 = "07")

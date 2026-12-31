@@ -385,6 +385,7 @@ namespace FrmComun.Visual {
         private long? _inicioMedicionHumos;
         private bool? _tieneSbdConfigurado;
         private bool _manualHumos;
+        private bool _puedeReintentarHumos;
         private PieChart? _gaugeMedicionHumos;
         private NeedleVisual? _agujaMedicionHumos;
         private AngularTicksVisual? _marcasMedicionHumos;
@@ -426,6 +427,10 @@ namespace FrmComun.Visual {
                 case EtapaHumos.Guardando:
                     return;
                 case EtapaHumos.Interrumpida:
+                    if (_puedeReintentarHumos) {
+                        await EjecutarMedicionHumosAsync();
+                        return;
+                    }
                     _tcsResultado?.TrySetResult(false);
                     return;
                 default:
@@ -441,6 +446,7 @@ namespace FrmComun.Visual {
             btnComenzar.Enabled = true;
 
             ResultadoHumos = null;
+            _puedeReintentarHumos = false;
             _inicioMedicionHumos = null;
             _ultimaLecturaRpm = null;
             _manualHumos = _tieneSbdConfigurado == false;
@@ -572,7 +578,8 @@ namespace FrmComun.Visual {
                     ct.ThrowIfCancellationRequested();
 
                     if (!resultado.MuestreoCompleto)
-                        throw new LectorHumos.MedicionIncompletaException("La medición quedó incompleta.");
+                        throw new LectorHumos.MedicionIncompletaException(
+                            lector.MotivoIncompleta ?? "La medición quedó incompleta.");
                     ResultadoHumos = resultado;
                     tiempoCompleto = true;
                 }
@@ -586,12 +593,15 @@ namespace FrmComun.Visual {
                 tiempoCompleto = false;
                 ResultadoHumos = null;
                 error = ex.Message;
+                _puedeReintentarHumos = true;
                 SivevLogger.Warning($"Humos: {error}", SivevOrigen.Humos);
             } catch (Exception ex) {
                 tiempoCompleto = false;
                 ResultadoHumos = null;
                 SivevLogger.Error($"Prueba de humos: {ex}");
                 error = "No se pudo completar la prueba. Revise la conexión.";
+                // Sin lector creado falta la estación o la verificación: reintentar no lo resuelve.
+                _puedeReintentarHumos = lector is not null;
             } finally {
                 _etapaHumos = EtapaHumos.Finalizando;
 
@@ -619,6 +629,7 @@ namespace FrmComun.Visual {
                         error ??= "No se pudo finalizar la prueba. Solicite asistencia.";
                         tiempoCompleto = false;
                         ResultadoHumos = null;
+                        _puedeReintentarHumos = false; // El puerto pudo quedar ocupado.
                     }
                 }
 
@@ -630,9 +641,12 @@ namespace FrmComun.Visual {
                     } else {
                         _etapaHumos = EtapaHumos.Interrumpida;
                         MostrarFinTiempoHumos(false, error);
-                        btnComenzar.Text = "Volver al inicio";
+                        btnComenzar.Text = _puedeReintentarHumos ? "Reintentar" : "Volver al inicio";
                         btnComenzar.Enabled = true;
-                        btnComenzar.Focus();
+                        if (!string.IsNullOrEmpty(error))
+                            Mostrar.Mensaje("Advertencia", error);
+                        if (!IsDisposed && !Disposing)
+                            btnComenzar.Focus();
                     }
                 }
             }
